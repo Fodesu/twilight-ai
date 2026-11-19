@@ -13,33 +13,73 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/felinics/twilight/agent/config"
 	"github.com/felinics/twilight/agent/server/connectrpc"
 	"github.com/felinics/twilight/agent/server/localapp"
 )
 
 func main() {
+	defaultConfig, err := config.DefaultPath()
+	if err != nil {
+		slog.Error("find configuration directory", "error", err)
+		os.Exit(1)
+	}
+	configPath := flag.String("config", defaultConfig, "shared agent JSON configuration")
 	address := flag.String("listen", "127.0.0.1:7337", "local Connect RPC listener")
 	dataDir := flag.String("data-dir", defaultDataDir(), "local agent data directory")
 	workspace := flag.String("workspace", ".", "coding workspace")
 	contextWindow := flag.Int("context-window", 128000, "provider context window in tokens")
 	flag.Parse()
 
-	listener, err := net.Listen("tcp", *address)
+	changed := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { changed[f.Name] = true })
+	c, err := config.Load(*configPath, changed["config"] || os.Getenv("TWILIGHT_AGENT_CONFIG") != "")
 	if err != nil {
-		slog.Error("listen", "error", err)
+		slog.Error("load configuration", "error", err)
 		os.Exit(1)
 	}
-	model, err := localapp.ProviderFromEnv()
+	c.ApplyEnv()
+	if changed["listen"] {
+		c.Listen = *address
+	}
+	if changed["data-dir"] {
+		c.DataDir = *dataDir
+	}
+	if c.DataDir == "" {
+		c.DataDir = defaultDataDir()
+	}
+	if changed["workspace"] {
+		c.Workspace = *workspace
+	}
+	if changed["context-window"] {
+		c.ContextWindow = *contextWindow
+	}
+	if err := c.Validate(); err != nil {
+		slog.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	}
+	key, err := c.APIKey(*configPath)
+	if err != nil {
+		slog.Error("load credentials", "error", err)
+		os.Exit(1)
+	}
+	model, err := localapp.ProviderFromConfig(c, key)
 	if err != nil {
 		slog.Error("configure provider", "error", err)
 		os.Exit(1)
 	}
-	options := localapp.Options{Workspace: *workspace, ContextWindow: *contextWindow}
+	options := localapp.Options{Workspace: c.Workspace, ContextWindow: c.ContextWindow}
 	if model != nil {
 		options.Model = model
-		options.ModelID = os.Getenv("TWILIGHT_AGENT_PROVIDER") + "/" + os.Getenv("TWILIGHT_AGENT_BASE_URL") + "/" + model.ID
+		options.ModelID = c.Provider + "/" + c.BaseURL + "/" + model.ID
 	}
-	app, err := localapp.OpenWithOptions(*dataDir, options)
+	listener, err := net.Listen("tcp", c.Listen)
+	if err != nil {
+		slog.Error("listen", "error", err)
+		os.Exit(1)
+	}
+	defer listener.Close()
+	app, err := localapp.OpenWithOptions(c.DataDir, options)
 	if err != nil {
 		slog.Error("open local agent", "error", err)
 		os.Exit(1)

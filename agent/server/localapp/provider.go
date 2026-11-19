@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/felinics/twilight/agent/config"
 	"github.com/felinics/twilight/agentcore/testutil/local"
 	"github.com/felinics/twilight/provider/anthropic/messages"
 	"github.com/felinics/twilight/provider/openai/completions"
@@ -15,32 +16,38 @@ import (
 // ProviderFromEnv binds Twilight's existing providers. Credentials stay in
 // provider clients and are excluded from the persisted preset identity.
 func ProviderFromEnv() (*sdk.Model, error) {
-	id := os.Getenv("TWILIGHT_AGENT_MODEL")
+	c := config.Default()
+	c.ApplyEnv()
+	return ProviderFromConfig(c, os.Getenv(c.CredentialEnv()))
+}
+
+func ProviderFromConfig(c config.Config, apiKey string) (*sdk.Model, error) {
+	id := c.Model
 	if id == "" {
 		return nil, nil
 	}
-	base := os.Getenv("TWILIGHT_AGENT_BASE_URL")
-	switch os.Getenv("TWILIGHT_AGENT_PROVIDER") {
+	base := c.BaseURL
+	switch c.Provider {
 	case "", "openai", "openai-responses":
-		options := []responses.Option{responses.WithAPIKey(os.Getenv("OPENAI_API_KEY"))}
+		options := []responses.Option{responses.WithAPIKey(apiKey)}
 		if base != "" {
 			options = append(options, responses.WithBaseURL(base))
 		}
 		return responses.New(options...).ChatModel(id), nil
 	case "openai-completions":
-		options := []completions.Option{completions.WithAPIKey(os.Getenv("OPENAI_API_KEY"))}
+		options := []completions.Option{completions.WithAPIKey(apiKey)}
 		if base != "" {
 			options = append(options, completions.WithBaseURL(base))
 		}
 		return completions.New(options...).ChatModel(id), nil
 	case "anthropic":
-		options := []messages.Option{messages.WithAPIKey(os.Getenv("ANTHROPIC_API_KEY"))}
+		options := []messages.Option{messages.WithAPIKey(apiKey)}
 		if base != "" {
 			options = append(options, messages.WithBaseURL(base))
 		}
 		return messages.New(options...).ChatModel(id), nil
 	default:
-		return nil, fmt.Errorf("unknown TWILIGHT_AGENT_PROVIDER")
+		return nil, fmt.Errorf("unsupported provider %q", c.Provider)
 	}
 }
 

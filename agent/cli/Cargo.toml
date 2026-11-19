@@ -2,6 +2,7 @@
 name = "twilight-agent"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.89"
 description = "Local terminal agent for Twilight Agent Core"
 license = "Apache-2.0"
 
@@ -11,6 +12,8 @@ clap = { version = "4", features = ["derive", "env"] }
 crossterm = "0.28"
 ratatui = { version = "0.29", features = ["unstable-rendered-line-info"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rpassword = "7"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "signal"] }
 

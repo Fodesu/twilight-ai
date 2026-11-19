@@ -181,7 +181,8 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
         status: if status["providerConfigured"] == true {
             "Connecting…".into()
         } else {
-            "Set TWILIGHT_AGENT_MODEL on agentd to enable model execution".into()
+            "Configure a model with twilight-agent login --model MODEL_ID, then restart agentd"
+                .into()
         },
         dirty: true,
         ..App::default()

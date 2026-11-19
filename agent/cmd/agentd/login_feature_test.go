@@ -1,0 +1,269 @@
+package main_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Exercise the installed entry points and their shared on-disk contract.
+// Set TWILIGHT_AGENT_TEST_CLI to a built Rust client to enable this feature test.
+func TestLoginAndConfiguration(t *testing.T) {
+	cli := os.Getenv("TWILIGHT_AGENT_TEST_CLI")
+	if cli == "" {
+		t.Skip("set TWILIGHT_AGENT_TEST_CLI to the Rust client binary")
+	}
+	cli, err := filepath.Abs(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "settings", "config.json")
+	daemon := filepath.Join(dir, "agentd")
+	if out, err := exec.CommandContext(ctx, "go", "build", "-race", "-o", daemon, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build daemon: %s %v", out, err)
+	}
+	env := cleanAgentEnv()
+	run := func(stdin string, extraEnv []string, args ...string) (string, error) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, cli, append([]string{"--config", configPath}, args...)...)
+		cmd.Env = append(append([]string{}, env...), extraEnv...)
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	requireRun := func(stdin string, extraEnv []string, args ...string) string {
+		t.Helper()
+		out, err := run(stdin, extraEnv, args...)
+		if err != nil {
+			t.Fatalf("CLI %v: %s %v", args, out, err)
+		}
+		if strings.Contains(out, "saved-secret") || strings.Contains(out, "override-secret") {
+			t.Fatal("CLI exposed a credential")
+		}
+		return out
+	}
+
+	var mu sync.Mutex
+	var auth []string
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auth = append(auth, r.Header.Get("Authorization"))
+		mu.Unlock()
+		var req struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != "fixture-model" {
+			t.Errorf("provider request: model=%q error=%v", req.Model, err)
+			http.Error(w, "invalid model", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Authenticated fixture answer\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer provider.Close()
+
+	// Login creates both files without a running daemon and hides the key.
+	requireRun("saved-secret\n", nil, "login", "--provider", "openai-completions", "--model", "fixture-model", "--base-url", provider.URL, "--api-key-stdin")
+	for _, name := range []string{"config.json", "credentials.json", ".config.lock"} {
+		info, err := os.Stat(filepath.Join(filepath.Dir(configPath), name))
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("private file %s: %v %v", name, info, err)
+		}
+	}
+	requireRun("", nil, "login", "--status")
+	show := requireRun("", []string{"TWILIGHT_AGENT_MODEL=override-model"}, "config", "show")
+	if !strings.Contains(show, "override-model") {
+		t.Fatalf("environment did not override model: %s", show)
+	}
+	if out, err := run("", nil, "config", "init"); err == nil {
+		t.Fatalf("init overwrote existing configuration: %s", out)
+	}
+
+	// Save the client endpoint and daemon options in the shared config.
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatal(err)
+	}
+	writeSettings := func() {
+		t.Helper()
+		raw, err := json.Marshal(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(configPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings["listen"] = "127.0.0.1:0"
+	settings["data_dir"] = filepath.Join(dir, "data")
+	settings["workspace"] = dir
+	writeSettings()
+
+	start := func(extraEnv []string) func() {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, daemon, "--config", configPath)
+		cmd.Env = append(append([]string{}, env...), extraEnv...)
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		stopped := false
+		stop := func() {
+			if stopped {
+				return
+			}
+			stopped = true
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			if err := cmd.Wait(); err != nil {
+				t.Errorf("daemon exit: %v", err)
+			}
+		}
+		t.Cleanup(stop)
+		scanner := bufio.NewScanner(stderr)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.Contains(line, "agent server listening") {
+				t.Log(line)
+				continue
+			}
+			for _, field := range strings.Fields(line) {
+				if strings.HasPrefix(field, "address=") {
+					address := strings.TrimPrefix(field, "address=")
+					if _, _, err := net.SplitHostPort(address); err != nil {
+						t.Fatal(err)
+					}
+					settings["rpc"] = "http://" + address
+					writeSettings()
+					go func() {
+						for scanner.Scan() {
+						}
+					}()
+					return stop
+				}
+			}
+		}
+		t.Fatal("daemon did not start")
+		return stop
+	}
+
+	// Normal client RPC routing and authenticated model calls use only the file.
+	for _, credentialEnv := range [][]string{nil, {"OPENAI_API_KEY=override-secret"}} {
+		stop := start(credentialEnv)
+		requireRun("", nil, "status")
+		rpcURL := settings["rpc"].(string)
+		settings["rpc"] = "invalid-file-endpoint"
+		writeSettings()
+		requireRun("", nil, "--rpc", rpcURL, "status")
+		settings["rpc"] = rpcURL
+		writeSettings()
+		answer := requireRun("", nil, "run", "greet")
+		if !strings.Contains(answer, "Authenticated fixture answer") {
+			t.Fatalf("missing provider answer: %s", answer)
+		}
+		stop()
+	}
+	mu.Lock()
+	if len(auth) != 2 || auth[0] != "Bearer saved-secret" || auth[1] != "Bearer override-secret" {
+		t.Errorf("authentication source mismatch, received %d requests", len(auth))
+	}
+	mu.Unlock()
+
+	// A different connection cannot use the key for the original endpoint.
+	settings["base_url"] = "http://127.0.0.1:1"
+	writeSettings()
+	if out, err := run("", nil, "login", "--status"); err == nil {
+		t.Fatalf("credential leaked across endpoints: %s", out)
+	}
+	settings["base_url"] = provider.URL + "/"
+	writeSettings()
+	requireRun("", nil, "login", "--status")
+	requireRun("", nil, "logout")
+	if out, err := run("", nil, "login", "--status"); err == nil {
+		t.Fatalf("logout left active credential: %s", out)
+	}
+	requireRun("", []string{"OPENAI_API_KEY=override-secret"}, "login", "--status")
+
+	// Independent terminals update the shared store without losing other keys.
+	type loginResult struct {
+		out string
+		err error
+	}
+	results := make(chan loginResult, 3)
+	for _, name := range []string{"openai", "openai-completions", "anthropic"} {
+		go func() {
+			out, err := run("concurrent-secret\n", nil, "login", "--provider", name, "--model", "fixture-model", "--base-url", "", "--api-key-stdin")
+			results <- loginResult{out, err}
+		}()
+	}
+	for range 3 {
+		result := <-results
+		if result.err != nil || strings.Contains(result.out, "concurrent-secret") {
+			t.Fatalf("concurrent login: %s %v", result.out, result.err)
+		}
+	}
+	var credentials struct{ Credentials map[string]string }
+	raw, err = os.ReadFile(filepath.Join(filepath.Dir(configPath), "credentials.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &credentials); err != nil || len(credentials.Credentials) != 3 {
+		t.Fatalf("concurrent login lost keys: count=%d error=%v", len(credentials.Credentials), err)
+	}
+
+	// Both entry points reject invalid settings before opening a connection.
+	for _, fixture := range []struct{ name, data string }{
+		{"unknown setting", `{"modle":"fixture-model"}`},
+		{"invalid context budget", `{"context_window":0}`},
+		{"wrong type", `{"model":123}`},
+		{"invalid URL", `{"base_url":"ftp://example.com"}`},
+		{"multiple documents", `{} {}`},
+		{"null document", `null`},
+		{"null setting", `{"model":null}`},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			if err := os.WriteFile(configPath, []byte(fixture.data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := run("", nil, "config", "show"); err == nil {
+				t.Fatalf("client accepted invalid config: %s", out)
+			}
+			cmd := exec.CommandContext(ctx, daemon, "--config", configPath)
+			cmd.Env = env
+			if out, err := cmd.CombinedOutput(); err == nil {
+				t.Fatalf("daemon accepted invalid config: %s", out)
+			}
+		})
+	}
+}
+
+func cleanAgentEnv() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "TWILIGHT_AGENT_") || strings.HasPrefix(entry, "OPENAI_API_KEY=") || strings.HasPrefix(entry, "ANTHROPIC_API_KEY=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return env
+}

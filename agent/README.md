@@ -9,6 +9,7 @@ recoverable transcript pages, and provisional execution progress.
 | Directory | Responsibility |
 | --- | --- |
 | `cmd/agentd` | Provider configuration, process lifecycle, local listener |
+| `config` | Shared configuration schema, environment precedence, credential lookup |
 | `server/localapp` | Workspace, session activation, prompt assembly, tools, application commands |
 | `server/connectrpc` | Connect procedure handlers and transport conversion |
 | `server/storage` | Durable artifact bindings, execution leases, versioned presets |
@@ -28,17 +29,16 @@ protobuf messages and generated clients are a follow-up protocol improvement.
 
 ## Build and start
 
-Use the Go version required by the repository and a Rust toolchain supporting
-edition 2024 and let chains. Install `ast-grep` and `rg` on the daemon's PATH.
+Use the Go version required by the repository and Rust 1.89 or newer.
+Install `ast-grep` and `rg` on the daemon's PATH.
 The local process and file-lock adapters target macOS and Linux.
 
 ```sh
 go build -o /tmp/twilight-agentd ./agent/cmd/agentd
 cargo build --release --manifest-path agent/cli/Cargo.toml
 
-export TWILIGHT_AGENT_PROVIDER=openai-responses
-export TWILIGHT_AGENT_MODEL=your-model-id
-export OPENAI_API_KEY=your-api-key
+agent/cli/target/release/twilight-agent login --provider openai-responses --model MODEL_ID
+# Enter the API key at the hidden prompt.
 /tmp/twilight-agentd --workspace .
 ```
 
@@ -68,6 +68,77 @@ Use a separate data directory and listener for each concurrently open workspace.
 Set `TWILIGHT_AGENT_BASE_URL` for a compatible endpoint. The model ID selects the
 provider's actual model. Credentials stay in provider clients. Session and
 transcript commands remain available before a model is configured.
+
+## Login and configuration
+
+`login` saves a provider API key and the selected connection locally. It works
+while the daemon is stopped. The provider validates the key on the next API
+request. Supported providers are `openai-responses`, `openai-completions`, and
+`anthropic`. `openai` selects `openai-responses`.
+
+```sh
+agent/cli/target/release/twilight-agent login --provider anthropic --model MODEL_ID
+agent/cli/target/release/twilight-agent login --status
+agent/cli/target/release/twilight-agent logout
+
+# Compatible endpoints
+agent/cli/target/release/twilight-agent login \
+  --provider openai-completions --model MODEL_ID --base-url https://example.com/v1
+
+# Scripts can pipe a key from a secret manager.
+secret-manager-command | agent/cli/target/release/twilight-agent login \
+  --provider openai-responses --model MODEL_ID --api-key-stdin
+
+agent/cli/target/release/twilight-agent config init
+agent/cli/target/release/twilight-agent config path
+agent/cli/target/release/twilight-agent config show
+```
+
+`config init` creates defaults when the file is absent. `login` also creates the
+file when needed. `config show` prints effective settings with environment
+overrides. `login --status` reports the active connection and credential source.
+Switching providers through `login --provider` starts with that provider's default
+endpoint and an empty model. Supply `--model` and optionally `--base-url` for the
+new connection. Logging in again to the same provider retains its settings.
+
+Both programs read `config.json` from the OS configuration directory under
+`twilight/agent`. On macOS this is
+`~/Library/Application Support/twilight/agent/config.json`. On Linux this is
+`${XDG_CONFIG_HOME:-$HOME/.config}/twilight/agent/config.json`.
+`TWILIGHT_AGENT_CONFIG` or `--config PATH` selects another file in both programs.
+An explicitly selected file must exist for normal startup. `login` and
+`config init` can create it.
+
+```json
+{
+  "provider": "openai-responses",
+  "model": "MODEL_ID",
+  "base_url": "",
+  "rpc": "http://127.0.0.1:7337",
+  "listen": "127.0.0.1:7337",
+  "data_dir": "",
+  "workspace": ".",
+  "context_window": 128000
+}
+```
+
+An empty `base_url` uses the provider default. An empty `data_dir` uses the
+default agent data directory. Relative paths resolve against the process's
+working directory. `rpc` controls the client connection and `listen` controls
+the daemon socket. Set both when changing the listening port.
+
+Precedence is command-line flags, environment variables, configuration file,
+then built-in defaults. Existing `TWILIGHT_AGENT_PROVIDER`,
+`TWILIGHT_AGENT_MODEL`, `TWILIGHT_AGENT_BASE_URL`, `TWILIGHT_AGENT_RPC`, and
+`TWILIGHT_AGENT_HOME` variables override their corresponding file settings.
+`OPENAI_API_KEY` and `ANTHROPIC_API_KEY` override saved credentials.
+
+Credentials live in `credentials.json` beside the selected config file, keyed
+by provider and endpoint. Configurations in the same directory share this
+credential store. Files written by the client use mode `0600`. Newly created
+configuration directories use `0700`. Writes use a directory-scoped writer lock
+and atomic file replacement. Start or restart `agentd` after login, logout, or
+configuration changes. Settings are loaded at process startup.
 
 ## CLI
 
@@ -197,12 +268,17 @@ cargo clippy --manifest-path agent/cli/Cargo.toml --all-targets -- -D warnings
 (cd agent && mise exec buf@1.74.0 -- buf lint)
 TWILIGHT_AGENT_TEST_CLI="$PWD/agent/cli/target/release/twilight-agent" \
   go test ./agent/server/localapp -run TestProviderStreamOverConnect -v
+TWILIGHT_AGENT_TEST_CLI="$PWD/agent/cli/target/release/twilight-agent" \
+  go test -race ./agent/cmd/agentd -run TestLoginAndConfiguration -v
 ```
 
 Feature tests cover RPC-to-provider streaming, tool execution and approval,
 rejection, concurrent inputs, input deduplication, cancellation, durable restart,
 process-kill recovery, context compaction, workspace boundaries, and output
 paging, model selection, reasoning settings, and session-setting persistence.
+The CLI/daemon login feature check covers private credential persistence,
+configuration-based startup and RPC routing, provider authentication,
+environment overrides, restart, endpoint isolation, and logout.
 Ratatui feature checks exercise slash selectors, live theme previews, Unicode
 editing, and rendering at multiple terminal sizes. Durable adapters also run
 Core's storage contract suites.

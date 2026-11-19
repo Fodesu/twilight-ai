@@ -1,4 +1,5 @@
 mod commands;
+mod config;
 mod rpc;
 mod theme;
 mod transcript;
@@ -18,13 +19,10 @@ use tokio::sync::mpsc;
 #[derive(Parser)]
 #[command(name = "twilight-agent", version, about = "Local coding agent")]
 struct Cli {
-    #[arg(
-        long,
-        env = "TWILIGHT_AGENT_RPC",
-        default_value = "http://127.0.0.1:7337",
-        global = true
-    )]
-    rpc: String,
+    #[arg(long, env = "TWILIGHT_AGENT_CONFIG", global = true)]
+    config: Option<std::path::PathBuf>,
+    #[arg(long, env = "TWILIGHT_AGENT_RPC", global = true)]
+    rpc: Option<String>,
     #[arg(long, env = "TWILIGHT_AGENT_SESSION", global = true)]
     session: Option<String>,
     #[command(subcommand)]
@@ -32,6 +30,15 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Save a provider API key locally. Works while agentd is stopped.
+    Login(config::Login),
+    /// Remove the saved key for the active provider connection.
+    Logout,
+    /// Manage shared client and daemon configuration.
+    Config {
+        #[command(subcommand)]
+        command: config::ConfigCommand,
+    },
     Status,
     New,
     Sessions,
@@ -94,8 +101,23 @@ async fn session(rpc: &Rpc, existing: Option<String>) -> Result<String> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let rpc = Rpc::new(cli.rpc)?;
-    match cli.command.unwrap_or(Command::Tui) {
+    let file = config::ConfigFile::new(cli.config)?;
+    let command = cli.command.unwrap_or(Command::Tui);
+    match command {
+        Command::Login(args) => return file.login(args),
+        Command::Logout => return file.logout(),
+        Command::Config { command } => return file.command(command),
+        _ => {}
+    }
+    let mut settings = file.load(false)?;
+    settings.apply_env();
+    if let Some(rpc) = cli.rpc {
+        settings.rpc = rpc;
+    }
+    settings.validate()?;
+    let rpc = Rpc::new(settings.rpc)?;
+    match command {
+        Command::Login(_) | Command::Logout | Command::Config { .. } => unreachable!(),
         Command::Status => {
             let status = rpc.call("GetStatus", json!({})).await?;
             println!("{}", serde_json::to_string_pretty(&status)?);
@@ -123,7 +145,9 @@ async fn main() -> Result<()> {
         } => {
             let status = rpc.call("GetStatus", json!({})).await?;
             if status["providerConfigured"] != true {
-                bail!("set TWILIGHT_AGENT_MODEL on agentd before running a prompt");
+                bail!(
+                    "configure a model with twilight-agent login --model MODEL_ID, then restart agentd"
+                );
             }
             let session = session(&rpc, cli.session).await?;
             eprintln!("session {session}");
