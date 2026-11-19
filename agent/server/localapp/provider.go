@@ -3,7 +3,6 @@ package localapp
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/felinics/twilight/agent/config"
 	"github.com/felinics/twilight/agentcore/testutil/local"
@@ -20,7 +19,7 @@ func ProviderFromEnv() (*sdk.Model, error) {
 	if err := c.ApplyEnv(); err != nil {
 		return nil, err
 	}
-	return ProviderFromConfig(c, os.Getenv(c.CredentialEnv()))
+	return ProviderFromConfig(c, c.Key)
 }
 
 func ProviderFromConfig(c config.Config, apiKey string) (*sdk.Model, error) {

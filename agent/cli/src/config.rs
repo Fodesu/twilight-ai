@@ -16,6 +16,7 @@ pub struct Config {
     pub provider: String,
     pub model: String,
     pub base_url: String,
+    pub key: String,
     pub rpc: String,
     pub listen: String,
     pub data_dir: String,
@@ -29,6 +30,7 @@ impl Default for Config {
             provider: "openai-responses".into(),
             model: String::new(),
             base_url: String::new(),
+            key: String::new(),
             rpc: "http://127.0.0.1:7337".into(),
             listen: "127.0.0.1:7337".into(),
             data_dir: String::new(),
@@ -67,6 +69,10 @@ impl Config {
             }
             *target = expand_references(target, field)?;
         }
+        self.key = match self.environment_key()? {
+            Some((_, key)) => key,
+            None => expand_references(&self.key, "key")?,
+        };
         if let Ok(value) = std::env::var("TWILIGHT_AGENT_CONTEXT_WINDOW") {
             self.context_window = value
                 .parse::<u64>()
@@ -80,6 +86,13 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         canonical_provider(&self.provider)?;
         anyhow::ensure!(self.context_window > 0, "context_window must be positive");
+        anyhow::ensure!(
+            !self
+                .key
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control()),
+            "key must be a single value without whitespace or control characters"
+        );
         for (name, value) in [("base_url", &self.base_url), ("rpc", &self.rpc)] {
             if name == "base_url" && value.is_empty() {
                 continue;
@@ -118,6 +131,18 @@ impl Config {
             _ => "OPENAI_API_KEY",
         }
     }
+
+    fn environment_key(&self) -> Result<Option<(&'static str, String)>> {
+        for name in [self.credential_env(), "TWILIGHT_AGENT_KEY"] {
+            if let Some(value) = std::env::var_os(name) {
+                let key = value
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("{name} must contain UTF-8 text"))?;
+                return Ok(Some((name, key)));
+            }
+        }
+        Ok(None)
+    }
 }
 
 fn expand_references(mut value: &str, field: &str) -> Result<String> {
@@ -128,8 +153,9 @@ fn expand_references(mut value: &str, field: &str) -> Result<String> {
             .split_once('}')
             .filter(|(name, _)| !name.is_empty())
             .with_context(|| format!("{field} contains an invalid environment reference"))?;
-        let replacement = std::env::var(name)
-            .with_context(|| format!("{field} references unset environment variable {name}"))?;
+        let replacement = std::env::var(name).map_err(|_| {
+            anyhow::anyhow!("{field} references unavailable environment variable {name}")
+        })?;
         result.push_str(&replacement);
         value = after;
     }
@@ -215,8 +241,19 @@ impl ConfigFile {
 
     pub fn load(&self, allow_create: bool) -> Result<Config> {
         let config: Config = match fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("read configuration {}", self.path.display()))?,
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+                let problem = if error.is_data() {
+                    "invalid configuration field or type"
+                } else {
+                    "invalid JSON"
+                };
+                anyhow::anyhow!(
+                    "{problem} in {} at line {}, column {}",
+                    self.path.display(),
+                    error.line(),
+                    error.column()
+                )
+            })?,
             Err(e) if e.kind() == io::ErrorKind::NotFound && (allow_create || !self.explicit) => {
                 Config::default()
             }
@@ -268,6 +305,9 @@ impl ConfigFile {
                 let mut config = self.load(false)?;
                 config.apply_env()?;
                 config.validate()?;
+                if !config.key.is_empty() {
+                    config.key = "[redacted]".into();
+                }
                 println!("{}", serde_json::to_string_pretty(&config)?);
             }
         }
@@ -279,9 +319,11 @@ impl ConfigFile {
             let mut config = self.load(false)?;
             config.apply_env()?;
             config.validate()?;
-            let source = if let Ok(key) = std::env::var(config.credential_env()) {
-                anyhow::ensure!(!key.is_empty(), "{} is empty", config.credential_env());
-                config.credential_env().to_owned()
+            let source = if let Some((name, key)) = config.environment_key()? {
+                anyhow::ensure!(!key.is_empty(), "{name} is empty");
+                name.to_owned()
+            } else if !config.key.is_empty() {
+                format!("{} (key)", self.path.display())
             } else if self
                 .credentials()?
                 .credentials
@@ -336,6 +378,7 @@ impl ConfigFile {
         let mut validation = saved.clone();
         validation.rpc = effective.rpc;
         validation.context_window = effective.context_window;
+        validation.key = effective.key;
         validation.validate()?;
         let mut credentials = self.credentials()?;
         credentials.credentials.insert(saved.credential_id()?, key);
@@ -361,7 +404,12 @@ impl ConfigFile {
         credentials.credentials.remove(&config.credential_id()?);
         atomic_json(&self.credentials_path(), &credentials)?;
         println!("Removed saved API key for {}", config.credential_id()?);
-        println!("Restart agentd to reload credentials. Environment API keys take precedence.");
+        if let Some((name, _)) = config.environment_key()? {
+            println!("Credential source {name}");
+        } else if !config.key.is_empty() {
+            println!("Credential source {} (key)", self.path.display());
+        }
+        println!("Restart agentd to reload credentials.");
         Ok(())
     }
 }

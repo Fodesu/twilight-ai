@@ -112,6 +112,7 @@ An explicitly selected file must exist for normal startup. `login` and
   "provider": "openai-responses",
   "model": "MODEL_ID",
   "base_url": "",
+  "key": "",
   "rpc": "http://127.0.0.1:7337",
   "listen": "127.0.0.1:7337",
   "data_dir": "",
@@ -133,6 +134,7 @@ then built-in defaults.
 | `provider` | `TWILIGHT_AGENT_PROVIDER` |
 | `model` | `TWILIGHT_AGENT_MODEL` |
 | `base_url` | `TWILIGHT_AGENT_BASE_URL` |
+| `key` | `TWILIGHT_AGENT_KEY` |
 | `rpc` | `TWILIGHT_AGENT_RPC` |
 | `listen` | `TWILIGHT_AGENT_LISTEN` |
 | `data_dir` | `TWILIGHT_AGENT_DATA_DIR` |
@@ -141,7 +143,17 @@ then built-in defaults.
 
 `TWILIGHT_AGENT_HOME` also sets `data_dir`. `TWILIGHT_AGENT_DATA_DIR` takes
 precedence over that alias. `context_window` requires a positive integer.
-`OPENAI_API_KEY` and `ANTHROPIC_API_KEY` override saved credentials.
+API key precedence is the active provider's `OPENAI_API_KEY` or
+`ANTHROPIC_API_KEY`, then `TWILIGHT_AGENT_KEY`, then the configuration's `key`,
+then the credential saved by `login`. An empty configuration `key` uses the
+saved login credential. Environment values are used literally, including an
+explicitly empty value.
+
+The `key` field accepts a literal API key or an environment reference, for
+example `"key": "${MY_MODEL_KEY}"`. `config show` displays a configured key as
+`[redacted]`. `login --status` reports the credential source. `login` and
+`logout` manage `credentials.json`. A configured `key` supplies credentials
+independently of that login store.
 
 String settings expand `${VAR}` references after flags and environment overrides
 have been applied. For example, `"workspace": "${HOME}/Project/my-app"` and
@@ -154,7 +166,7 @@ environment override.
 `agentd` writes application and HTTP server diagnostics to stderr. Redirect
 stderr to collect server logs, for example `agentd 2>>agentd.log`.
 
-Credentials live in `credentials.json` beside the selected config file, keyed
+Login credentials live in `credentials.json` beside the selected config file, keyed
 by provider and endpoint. Configurations in the same directory share this
 credential store. Files written by the client use mode `0600`. Newly created
 configuration directories use `0700`. Writes use a directory-scoped writer lock

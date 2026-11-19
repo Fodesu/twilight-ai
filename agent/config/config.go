@@ -11,12 +11,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type Config struct {
 	Provider      string `json:"provider"`
 	Model         string `json:"model"`
 	BaseURL       string `json:"base_url"`
+	Key           string `json:"key"`
 	RPC           string `json:"rpc"`
 	Listen        string `json:"listen"`
 	DataDir       string `json:"data_dir"`
@@ -54,6 +56,10 @@ func Load(path string, explicit bool) (Config, error) {
 		return c, nil
 	}
 	if err != nil {
+		var typeError *json.UnmarshalTypeError
+		if errors.As(err, &typeError) {
+			err = fmt.Errorf("invalid type for configuration field %s", typeError.Field)
+		}
 		return c, fmt.Errorf("read config %s: %w", path, err)
 	}
 	return c, nil
@@ -97,6 +103,15 @@ func (c *Config) Resolve(overrides map[string]string) error {
 			return err
 		}
 		*field.target = value
+	}
+	if key, ok := c.environmentKey(); ok {
+		c.Key = key
+	} else {
+		key, err := expandReferences(c.Key, "key")
+		if err != nil {
+			return err
+		}
+		c.Key = key
 	}
 	if value, ok := valueFor("context_window", "TWILIGHT_AGENT_CONTEXT_WINDOW"); ok {
 		window, err := strconv.Atoi(value)
@@ -147,6 +162,9 @@ func (c Config) Validate() error {
 	if c.ContextWindow <= 0 {
 		return errors.New("context_window must be positive")
 	}
+	if strings.IndexFunc(c.Key, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return errors.New("key must be a single value without whitespace or control characters")
+	}
 	for name, address := range map[string]string{"base_url": c.BaseURL, "rpc": c.RPC} {
 		if address == "" && name == "base_url" {
 			continue
@@ -178,10 +196,22 @@ func (c Config) CredentialEnv() string {
 	return "OPENAI_API_KEY"
 }
 
+func (c Config) environmentKey() (string, bool) {
+	for _, name := range []string{c.CredentialEnv(), "TWILIGHT_AGENT_KEY"} {
+		if key, ok := os.LookupEnv(name); ok {
+			return key, true
+		}
+	}
+	return "", false
+}
+
 // APIKey resolves credentials for this provider connection only.
 func (c Config) APIKey(configPath string) (string, error) {
-	if key, ok := os.LookupEnv(c.CredentialEnv()); ok {
+	if key, ok := c.environmentKey(); ok {
 		return key, nil
+	}
+	if c.Key != "" {
+		return c.Key, nil
 	}
 	var saved struct {
 		Credentials map[string]string `json:"credentials"`

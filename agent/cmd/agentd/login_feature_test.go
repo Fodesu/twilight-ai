@@ -80,7 +80,7 @@ func TestLoginAndConfiguration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CLI %v: %s %v", args, out, err)
 		}
-		if strings.Contains(out, "saved-secret") || strings.Contains(out, "override-secret") {
+		if strings.Contains(out, "-secret") {
 			t.Fatal("CLI exposed a credential")
 		}
 		return out
@@ -90,7 +90,11 @@ func TestLoginAndConfiguration(t *testing.T) {
 	var auth []string
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		auth = append(auth, r.Header.Get("Authorization"))
+		credential := r.Header.Get("Authorization")
+		if r.URL.Path == "/messages" {
+			credential = "x-api-key " + r.Header.Get("X-Api-Key")
+		}
+		auth = append(auth, credential)
 		mu.Unlock()
 		var req struct{ Model string }
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != "fixture-model" {
@@ -99,6 +103,19 @@ func TestLoginAndConfiguration(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
+		if r.URL.Path == "/messages" {
+			for _, event := range []struct{ name, data string }{
+				{"message_start", `{"type":"message_start","message":{"id":"msg_fixture","type":"message","model":"fixture-model","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}`},
+				{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`},
+				{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Authenticated fixture answer"}}`},
+				{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+				{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}`},
+				{"message_stop", `{"type":"message_stop"}`},
+			} {
+				fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.name, event.data)
+			}
+			return
+		}
 		fmt.Fprint(w, "data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Authenticated fixture answer\"}}]}\n\n")
 		fmt.Fprint(w, "data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	}))
@@ -176,6 +193,9 @@ func TestLoginAndConfiguration(t *testing.T) {
 		scanner := bufio.NewScanner(stderr)
 		for scanner.Scan() {
 			line := scanner.Text()
+			if strings.Contains(line, "-secret") {
+				t.Fatal("daemon exposed a credential")
+			}
 			if !strings.Contains(line, "agent server listening") {
 				t.Log(line)
 				continue
@@ -221,6 +241,77 @@ func TestLoginAndConfiguration(t *testing.T) {
 		t.Errorf("authentication source mismatch, received %d requests", len(auth))
 	}
 	mu.Unlock()
+
+	// Configured keys and provider-specific overrides work through real model calls.
+	for _, fixture := range []struct {
+		name, provider, key, wantKey, source string
+		env                                  []string
+	}{
+		{"literal key", "openai-completions", "config-secret", "config-secret", "(key)", nil},
+		{"key reference", "openai-completions", "${TWILIGHT_AGENT_TEST_KEY}", "reference-secret", "(key)", []string{"TWILIGHT_AGENT_TEST_KEY=reference-secret"}},
+		{"generic key override", "openai-completions", "${TWILIGHT_AGENT_TEST_UNSET}", "generic-secret", "TWILIGHT_AGENT_KEY", []string{"TWILIGHT_AGENT_KEY=generic-secret"}},
+		{"provider key override", "openai-completions", "${TWILIGHT_AGENT_TEST_UNSET}", "override-secret", "OPENAI_API_KEY", []string{"TWILIGHT_AGENT_KEY=generic-secret", "OPENAI_API_KEY=override-secret"}},
+		{"literal environment key", "openai-completions", "${TWILIGHT_AGENT_TEST_UNSET}", "literal-${UNSET}-secret", "TWILIGHT_AGENT_KEY", []string{"TWILIGHT_AGENT_KEY=literal-${UNSET}-secret"}},
+		{"empty key fallback", "openai-completions", "", "saved-secret", "credentials.json", nil},
+		{"anthropic configured key", "anthropic", "config-secret", "config-secret", "(key)", []string{"OPENAI_API_KEY=unrelated-secret"}},
+		{"anthropic key override", "anthropic", "${TWILIGHT_AGENT_TEST_UNSET}", "anthropic-secret", "ANTHROPIC_API_KEY", []string{"TWILIGHT_AGENT_KEY=generic-secret", "ANTHROPIC_API_KEY=anthropic-secret"}},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			settings["provider"] = fixture.provider
+			settings["key"] = fixture.key
+			settings["data_dir"] = filepath.Join(dir, strings.ReplaceAll(fixture.name, " ", "-"))
+			writeSettings()
+			show := requireRun("", fixture.env, "config", "show")
+			var shown struct{ Key string }
+			if err := json.Unmarshal([]byte(show), &shown); err != nil {
+				t.Fatal(err)
+			}
+			wantRedaction := "[redacted]"
+			if fixture.key == "" {
+				wantRedaction = ""
+			}
+			if shown.Key != wantRedaction {
+				t.Fatal("config show did not redact key")
+			}
+			status := requireRun("", fixture.env, "login", "--status")
+			if !strings.Contains(status, fixture.source) {
+				t.Fatalf("credential source mismatch: %s", status)
+			}
+			if fixture.name == "key reference" {
+				requireRun("", fixture.env, "logout")
+				requireRun("", fixture.env, "login", "--status")
+				requireRun("saved-secret\n", fixture.env, "login", "--api-key-stdin")
+				raw, err := os.ReadFile(configPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var persisted struct{ Key string }
+				if err := json.Unmarshal(raw, &persisted); err != nil || persisted.Key != fixture.key {
+					t.Fatal("login rewrote the configured key reference")
+				}
+			}
+			stop := start(fixture.env)
+			answer := requireRun("", fixture.env, "run", "greet")
+			if !strings.Contains(answer, "Authenticated fixture answer") {
+				t.Fatalf("missing configured-key answer: %s", answer)
+			}
+			stop()
+			prefix := "Bearer "
+			if fixture.provider == "anthropic" {
+				prefix = "x-api-key "
+			}
+			mu.Lock()
+			matched := auth[len(auth)-1] == prefix+fixture.wantKey
+			mu.Unlock()
+			if !matched {
+				t.Fatal("provider received the wrong credential")
+			}
+		})
+	}
+	delete(settings, "key")
+	settings["provider"] = "openai-completions"
+	settings["data_dir"] = filepath.Join(dir, "data")
+	writeSettings()
 
 	// Every shared field supports environment overrides and string references.
 	savedSettings := make(map[string]any, len(settings))
@@ -413,20 +504,25 @@ func TestLoginAndConfiguration(t *testing.T) {
 		{"multiple documents", `{} {}`},
 		{"null document", `null`},
 		{"null setting", `{"model":null}`},
+		{"wrong key type", `{"key":["diagnostic-secret"]}`},
+		{"invalid key value", `{"key":"diagnostic-secret\ninvalid"}`},
+		{"secret in wrong field", `{"key":"config-secret","context_window":"diagnostic-secret"}`},
+		{"missing key reference", `{"key":"${TWILIGHT_AGENT_TEST_UNSET}"}`},
+		{"malformed JSON with key", `{"key":"diagnostic-secret","context_window": bad}`},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			if err := os.WriteFile(configPath, []byte(fixture.data), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := run("", nil, "config", "show"); err == nil {
-				t.Fatalf("client accepted invalid config: %s", out)
+			if out, err := run("", nil, "config", "show"); err == nil || strings.Contains(out, "-secret") {
+				t.Fatalf("client invalid config diagnostic failed, error=%v", err)
 			}
 			cmd := exec.CommandContext(ctx, daemon, "--config", configPath)
 			cmd.Env = env
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
-			if err := cmd.Run(); err == nil || stdout.Len() != 0 || stderr.Len() == 0 {
-				t.Fatalf("daemon invalid config: stdout=%q stderr=%q error=%v", stdout.String(), stderr.String(), err)
+			if err := cmd.Run(); err == nil || stdout.Len() != 0 || stderr.Len() == 0 || strings.Contains(stderr.String(), "-secret") {
+				t.Fatalf("daemon invalid config diagnostic failed, error=%v", err)
 			}
 		})
 	}
