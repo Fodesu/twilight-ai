@@ -126,12 +126,7 @@ async fn main() -> Result<()> {
         }
         Command::Tui => {
             let mut terminal = ratatui::init();
-            let result = ui::run(&mut terminal, rpc, cli.session).await;
-            let _ = crossterm::execute!(
-                std::io::stdout(),
-                crossterm::event::DisableBracketedPaste,
-                crossterm::event::DisableMouseCapture
-            );
+            let result = ui::run(&mut terminal, rpc, cli.session, settings.tui).await;
             ratatui::restore();
             result?;
         }

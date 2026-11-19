@@ -15,19 +15,38 @@ import (
 )
 
 type Config struct {
-	Provider      string `json:"provider"`
-	Model         string `json:"model"`
-	BaseURL       string `json:"base_url"`
-	Key           string `json:"key"`
-	RPC           string `json:"rpc"`
-	Listen        string `json:"listen"`
-	DataDir       string `json:"data_dir"`
-	Workspace     string `json:"workspace"`
-	ContextWindow int    `json:"context_window"`
+	Provider      string    `json:"provider"`
+	Model         string    `json:"model"`
+	BaseURL       string    `json:"base_url"`
+	Key           string    `json:"key"`
+	RPC           string    `json:"rpc"`
+	Listen        string    `json:"listen"`
+	DataDir       string    `json:"data_dir"`
+	Workspace     string    `json:"workspace"`
+	ContextWindow int       `json:"context_window"`
+	TUI           TUIConfig `json:"tui"`
+}
+
+type TUIConfig struct {
+	StatusPosition StatusPosition `json:"status_position"`
+}
+
+type StatusPosition string
+
+func (p *StatusPosition) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if value != "top" && value != "bottom" {
+		return errors.New("tui.status_position must be top or bottom")
+	}
+	*p = StatusPosition(value)
+	return nil
 }
 
 func Default() Config {
-	return Config{Provider: "openai-responses", RPC: "http://127.0.0.1:7337", Listen: "127.0.0.1:7337", Workspace: ".", ContextWindow: 128000}
+	return Config{Provider: "openai-responses", RPC: "http://127.0.0.1:7337", Listen: "127.0.0.1:7337", Workspace: ".", ContextWindow: 128000, TUI: TUIConfig{StatusPosition: "bottom"}}
 }
 
 func DefaultPath() (string, error) {
@@ -156,6 +175,9 @@ func CanonicalProvider(provider string) (string, error) {
 }
 
 func (c Config) Validate() error {
+	if c.TUI.StatusPosition != "top" && c.TUI.StatusPosition != "bottom" {
+		return errors.New("tui.status_position must be top or bottom")
+	}
 	if _, err := CanonicalProvider(c.Provider); err != nil {
 		return err
 	}

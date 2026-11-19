@@ -22,6 +22,7 @@ pub struct Config {
     pub data_dir: String,
     pub workspace: String,
     pub context_window: u64,
+    pub tui: crate::ui::TuiConfig,
 }
 
 impl Default for Config {
@@ -36,6 +37,7 @@ impl Default for Config {
             data_dir: String::new(),
             workspace: ".".into(),
             context_window: 128000,
+            tui: crate::ui::TuiConfig::default(),
         }
     }
 }

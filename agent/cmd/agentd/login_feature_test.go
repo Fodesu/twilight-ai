@@ -220,6 +220,26 @@ func TestLoginAndConfiguration(t *testing.T) {
 		return stop
 	}
 
+	// Both programs accept the same TUI options and preserve them on login.
+	for _, position := range []string{"top", "bottom"} {
+		settings["tui"] = map[string]any{"status_position": position}
+		writeSettings()
+		requireRun("saved-secret\n", nil, "login", "--model", "fixture-model", "--api-key-stdin")
+		var shown struct {
+			TUI struct {
+				StatusPosition string `json:"status_position"`
+			} `json:"tui"`
+		}
+		if err := json.Unmarshal([]byte(requireRun("", nil, "config", "show")), &shown); err != nil || shown.TUI.StatusPosition != position {
+			t.Fatalf("TUI configuration after login: %+v %v", shown.TUI, err)
+		}
+		stop := start(nil)
+		requireRun("", nil, "status")
+		stop()
+	}
+	delete(settings, "tui")
+	writeSettings()
+
 	// Normal client RPC routing and authenticated model calls use only the file.
 	for _, credentialEnv := range [][]string{nil, {"OPENAI_API_KEY=override-secret"}} {
 		stop := start(credentialEnv)
@@ -508,6 +528,9 @@ func TestLoginAndConfiguration(t *testing.T) {
 		{"multiple documents", `{} {}`},
 		{"null document", `null`},
 		{"null setting", `{"model":null}`},
+		{"invalid TUI position", `{"tui":{"status_position":"sideways"}}`},
+		{"null TUI position", `{"tui":{"status_position":null}}`},
+		{"unknown TUI field", `{"tui":{"status_placement":"top"}}`},
 		{"wrong key type", `{"key":["diagnostic-secret"]}`},
 		{"invalid key value", `{"key":"diagnostic-secret\ninvalid"}`},
 		{"secret in wrong field", `{"key":"config-secret","context_window":"diagnostic-secret"}`},

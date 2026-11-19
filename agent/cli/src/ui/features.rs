@@ -1,11 +1,11 @@
+use super::input::menu_key;
 use super::*;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 
 fn render(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|frame| view::draw(frame, app, "fixture-session"))
-        .unwrap();
+    terminal.draw(|frame| view::draw(frame, app)).unwrap();
     terminal
         .backend()
         .buffer()
@@ -14,6 +14,216 @@ fn render(app: &mut App, width: u16, height: u16) -> String {
         .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[test]
+fn configured_status_position_preserves_content_across_themes_and_sizes() {
+    for theme in Theme::ALL {
+        let mut app = App {
+            theme,
+            settings: json!({"model":"GPT-6.2-Astra", "effort":"high"}),
+            workspace: "~/Project/twilight-ai".into(),
+            title: "构建本地终端 👩‍💻".into(),
+            ..App::default()
+        };
+        app.transcript.append("agent", "Transcript content");
+        app.editor.replace("Draft input".into());
+        app.warn("provider", "Example warning");
+        for (width, height) in [(140, 30), (80, 24), (40, 12), (10, 5), (1, 1)] {
+            app.layout = serde_json::from_value(json!({})).unwrap();
+            let bottom = render(&mut app, width, height);
+            // Exercise the same shared configuration shape used by main.
+            let config: crate::config::Config = serde_json::from_value(json!({
+                "tui": {"status_position": "top"}
+            }))
+            .unwrap();
+            app.layout = config.tui;
+            let top = render(&mut app, width, height);
+            let rows = height.min(2) as usize;
+            assert_eq!(
+                bottom
+                    .lines()
+                    .skip(height as usize - rows)
+                    .collect::<Vec<_>>(),
+                top.lines().take(rows).collect::<Vec<_>>(),
+            );
+            if width >= 80 {
+                assert!(top.find("GPT-6.2-Astra").unwrap() < top.find("Draft input").unwrap());
+                assert!(
+                    bottom.find("Draft input").unwrap() < bottom.find("GPT-6.2-Astra").unwrap()
+                );
+                assert!(top.contains("Transcript content"));
+            }
+            app.editor.replace("/theme ".into());
+            render(&mut app, width, height);
+            app.approvals = vec![json!({"payload":"Approve this tool"})];
+            render(&mut app, width, height);
+            app.warnings.handle_key(KeyEvent::from(KeyCode::F(2)));
+            render(&mut app, width, height);
+            app.warnings.handle_key(KeyEvent::from(KeyCode::Esc));
+            app.approvals.clear();
+            app.editor.replace("Draft input".into());
+        }
+    }
+    for value in [
+        json!({"tui":{"status_position":"sideways"}}),
+        json!({"tui":{"status_position":null}}),
+        json!({"tui":{"unknown":true}}),
+    ] {
+        assert!(serde_json::from_value::<crate::config::Config>(value).is_err());
+    }
+}
+
+#[tokio::test]
+async fn editor_deletion_shortcuts_follow_cursor_word_and_line_boundaries() {
+    let rpc = Rpc::new("http://127.0.0.1:1".into()).unwrap();
+    let (tx, mut rx) = mpsc::channel(8);
+    for (initial, code, modifiers, expected) in [
+        (
+            "hello world|",
+            KeyCode::Backspace,
+            KeyModifiers::CONTROL,
+            "hello |",
+        ),
+        (
+            "hello world   |",
+            KeyCode::Backspace,
+            KeyModifiers::CONTROL,
+            "hello |",
+        ),
+        (
+            "hello world| tail",
+            KeyCode::Backspace,
+            KeyModifiers::CONTROL,
+            "hello | tail",
+        ),
+        (
+            "foo/bar|",
+            KeyCode::Backspace,
+            KeyModifiers::CONTROL,
+            "foo/|",
+        ),
+        (
+            "修复 终端|",
+            KeyCode::Backspace,
+            KeyModifiers::CONTROL,
+            "修复 终|",
+        ),
+        (
+            "hello 👩‍💻|",
+            KeyCode::Backspace,
+            KeyModifiers::CONTROL,
+            "hello |",
+        ),
+        (
+            "first\nalpha beta| tail",
+            KeyCode::Backspace,
+            KeyModifiers::CONTROL,
+            "first\nalpha | tail",
+        ),
+        (
+            "first\nalpha| beta\nlast",
+            KeyCode::Backspace,
+            KeyModifiers::SUPER,
+            "first\n| beta\nlast",
+        ),
+        (
+            "first\n|tail",
+            KeyCode::Backspace,
+            KeyModifiers::SUPER,
+            "first\n|tail",
+        ),
+        (
+            "first\nalpha| beta\nlast",
+            KeyCode::Delete,
+            KeyModifiers::SUPER,
+            "first\nalpha|\nlast",
+        ),
+        (
+            "hello world|",
+            KeyCode::Char('h'),
+            KeyModifiers::CONTROL,
+            "hello |",
+        ),
+        (
+            "hello world|",
+            KeyCode::Char('w'),
+            KeyModifiers::CONTROL,
+            "hello |",
+        ),
+        (
+            "first\nalpha| tail",
+            KeyCode::Char('u'),
+            KeyModifiers::CONTROL,
+            "first\n| tail",
+        ),
+        (
+            "hello world|",
+            KeyCode::Backspace,
+            KeyModifiers::ALT,
+            "hello |",
+        ),
+        ("e\u{301}|x", KeyCode::Backspace, KeyModifiers::NONE, "|x"),
+        ("👩‍💻|x", KeyCode::Backspace, KeyModifiers::NONE, "|x"),
+        ("|👩‍💻x", KeyCode::Delete, KeyModifiers::NONE, "|x"),
+        ("|text", KeyCode::Backspace, KeyModifiers::CONTROL, "|text"),
+        ("|", KeyCode::Backspace, KeyModifiers::SUPER, "|"),
+        ("   |", KeyCode::Backspace, KeyModifiers::CONTROL, "|"),
+        (
+            "/model alpha|",
+            KeyCode::Backspace,
+            KeyModifiers::CONTROL,
+            "/model |",
+        ),
+    ] {
+        let (before, after) = initial.split_once('|').unwrap();
+        let mut app = App::default();
+        app.editor.replace(format!("{before}{after}"));
+        app.editor.cursor = before.len();
+        input::handle_key(
+            &mut app,
+            KeyEvent::new(code, modifiers),
+            &rpc,
+            "fixture",
+            &tx,
+        );
+        let mut actual = app.editor.text.clone();
+        actual.insert(app.editor.cursor, '|');
+        assert_eq!(actual, expected, "{initial:?} {code:?} {modifiers:?}");
+        render(&mut app, 80, 24);
+    }
+    assert!(rx.try_recv().is_err());
+
+    let mut app = App::default();
+    app.editor.replace("keep this draft".into());
+    app.warn("provider", "Example warning");
+    input::handle_key(&mut app, KeyCode::F(2).into(), &rpc, "fixture", &tx);
+    input::handle_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Backspace, KeyModifiers::SUPER),
+        &rpc,
+        "fixture",
+        &tx,
+    );
+    assert_eq!(app.editor.text, "keep this draft");
+    input::handle_key(&mut app, KeyCode::Esc.into(), &rpc, "fixture", &tx);
+    input::handle_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
+        &rpc,
+        "fixture",
+        &tx,
+    );
+    assert_eq!(app.editor.text, "keep this draft\n");
+    app.editor.replace(String::new());
+    app.approvals = vec![json!({"id":"approval-id"})];
+    input::handle_key(&mut app, KeyCode::Char('y').into(), &rpc, "fixture", &tx);
+    assert!(app.editor.text.is_empty());
+    let update = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(update, Update::Action { method, .. } if method == "RespondToTool"));
 }
 
 #[test]
@@ -52,18 +262,18 @@ fn footer_metadata_and_conditional_warnings_stay_below_the_editor() {
             .ends_with("⚠ 2 warnings · f2 to view")
     );
     assert!(!screen.contains("Model discovery failed"));
-    assert!(warning_key(&mut app, KeyEvent::from(KeyCode::F(2))));
+    assert!(app.warnings.handle_key(KeyEvent::from(KeyCode::F(2))));
     assert!(render(&mut app, 140, 30).contains("Model discovery failed"));
-    assert!(warning_key(&mut app, KeyEvent::from(KeyCode::Esc)));
-    assert!(!app.warnings_open);
+    assert!(app.warnings.handle_key(KeyEvent::from(KeyCode::Esc)));
+    assert!(!app.warnings.open);
     assert_eq!(app.editor.text, "continue editing");
 
     app.warn("turn", "");
     assert!(render(&mut app, 140, 30).contains("⚠ 1 warning · f2 to view"));
     app.warn("provider", "");
     assert!(!render(&mut app, 140, 30).contains("f2 to view"));
-    assert!(warning_key(&mut app, KeyEvent::from(KeyCode::F(2))));
-    assert!(!app.warnings_open);
+    assert!(app.warnings.handle_key(KeyEvent::from(KeyCode::F(2))));
+    assert!(!app.warnings.open);
 }
 
 #[test]
@@ -82,11 +292,11 @@ fn footer_and_warning_viewer_handle_resizes_and_unicode_without_moving_history()
             .map(|n| format!("Warning detail {n}\n"))
             .collect::<String>(),
     );
-    warning_key(&mut app, KeyEvent::from(KeyCode::F(2)));
-    warning_key(&mut app, KeyEvent::from(KeyCode::End));
+    app.warnings.handle_key(KeyEvent::from(KeyCode::F(2)));
+    app.warnings.handle_key(KeyEvent::from(KeyCode::End));
     let screen = render(&mut app, 100, 32);
     assert!(screen.contains("Warning detail 99"));
-    assert!(app.warning_scroll > 0);
+    assert!(app.warnings.scroll > 0);
     for theme in Theme::ALL {
         app.theme = theme;
         for (width, height) in [(120, 40), (80, 24), (40, 12), (10, 5), (1, 1)] {
@@ -94,7 +304,7 @@ fn footer_and_warning_viewer_handle_resizes_and_unicode_without_moving_history()
         }
     }
     app.theme = Theme::Twilight;
-    warning_key(&mut app, KeyEvent::from(KeyCode::F(2)));
+    app.warnings.handle_key(KeyEvent::from(KeyCode::F(2)));
     let after = render(&mut app, 100, 32);
     assert_eq!(
         before
@@ -219,9 +429,7 @@ fn themes_render_history_selectors_and_unicode_editor_at_terminal_sizes() {
             for (width, height) in [(120, 40), (80, 24), (40, 12), (10, 5), (1, 1)] {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                 let shown_theme = app.visible_theme();
-                terminal
-                    .draw(|frame| view::draw(frame, &mut app, "fixture-session"))
-                    .unwrap();
+                terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
                 let background = terminal.backend().buffer()[(0, 0)].bg;
                 assert!(
                     background == shown_theme.palette().bg

@@ -215,6 +215,9 @@ all requested tools during that invocation.
 | Alt+Enter, Shift+Enter | Insert a newline when supported by the terminal |
 | Bracketed paste | Insert multiline text |
 | Left/Right, Home/End, Backspace/Delete | Edit Unicode text |
+| Ctrl+Backspace, Ctrl+W, Alt+Backspace | Delete the previous Unicode word and trailing whitespace |
+| Command+Delete (macOS), Ctrl+U | Delete from the cursor to the start of the current line |
+| Command+Forward Delete (macOS) | Delete from the cursor to the end of the current line |
 | Ctrl+P / Ctrl+N | Navigate input history |
 | Up/Down, PgUp/PgDn, mouse wheel | Scroll transcript |
 | Ctrl+Home / Ctrl+End | Jump to beginning / follow latest output |
@@ -235,8 +238,29 @@ all requested tools during that invocation.
 | `/steer MESSAGE` | Deliver input to the active turn |
 | `/cancel`, `/help`, `/quit`, `/exit` | Session and interface commands |
 
-The two-line footer shows model and reasoning effort, workspace, and session
-title above shortcuts and any active warning count. Titles are generated from
+The two-line status bar shows model and reasoning effort, workspace, and session
+title above shortcuts and any active warning count. Its position is configured
+with `tui.status_position` in the shared `config.json`. Values are `bottom`
+(default) and `top`. The client reads this setting at startup.
+
+```json
+{
+  "tui": {
+    "status_position": "bottom"
+  }
+}
+```
+
+The TUI keeps status content, component rendering, and named screen regions in
+separate modules. Screen placement is resolved by `ui/layout.rs`. Status
+rendering receives presentation data and an allocated rectangle.
+
+Modified deletion keys use the progressive keyboard protocol where supported.
+Legacy terminal sequences Ctrl+H and Ctrl+W delete the previous word, and
+Ctrl+U deletes to the line start. Command combinations require the terminal to
+forward them to the application.
+
+Titles are generated from
 the first message after the first completed turn, using a separate provider
 request with a 20-second timeout. Generation failures use the first message as
 a fallback and appear in warning details. Titles persist across restarts, and
