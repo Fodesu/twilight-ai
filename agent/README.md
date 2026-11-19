@@ -224,7 +224,7 @@ all requested tools during that invocation.
 | `y` / `n` with an empty editor | Approve / reject the first pending tool |
 | Esc, Ctrl+C | Cancel active work and withdraw queued inputs |
 | Ctrl+Q | Exit |
-| `/` followed by text | Preview and filter slash commands |
+| `/` followed by text | Preview and fuzzy-match slash commands |
 | Up/Down with a selector open | Navigate matching choices |
 | Tab / Enter / Esc with a selector open | Complete / select / dismiss |
 | `/theme` | Preview and choose a color theme |
@@ -237,6 +237,16 @@ all requested tools during that invocation.
 | `/new`, `/sessions`, `/resume SESSION_ID` | Create, list, resume sessions |
 | `/steer MESSAGE` | Deliver input to the active turn |
 | `/cancel`, `/help`, `/quit`, `/exit` | Session and interface commands |
+
+User messages use a shaded background, a left border, and horizontal and
+vertical padding. Assistant responses show their text directly. Streaming and
+saved messages use the same layout, with rendering limited to the viewport.
+
+Slash commands and model, effort, and theme selectors support case-insensitive
+fuzzy matching. Matches in names rank above description matches. For example,
+`/mdl` completes to `/model`, `/model g62a` matches `gpt-6.2-astra`, and
+`/theme tkn` matches `tokyo-night`. Tab completes the highlighted result and
+Enter selects it.
 
 The two-line status bar shows model and reasoning effort, workspace, and session
 title above shortcuts and any active warning count. Its position is configured

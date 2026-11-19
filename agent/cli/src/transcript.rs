@@ -1,11 +1,30 @@
 use crate::theme::Palette;
-use ratatui::style::Stylize;
-use ratatui::text::{Line, Text};
 use ratatui::widgets::{Paragraph, Wrap};
 use std::collections::HashMap;
 
+mod view;
+
+#[derive(Default)]
+enum EntryKind {
+    Input,
+    #[default]
+    Assistant,
+    Detail,
+}
+
+impl EntryKind {
+    fn padding(&self) -> usize {
+        usize::from(matches!(self, Self::Input))
+    }
+
+    fn content_width(&self, width: u16) -> u16 {
+        width.saturating_sub(self.padding() as u16 * 4).max(1)
+    }
+}
+
 #[derive(Default)]
 struct Entry {
+    kind: EntryKind,
     lines: Vec<String>,
     ends: Vec<usize>,
     attempt: String,
@@ -13,8 +32,18 @@ struct Entry {
 
 impl Entry {
     fn new(role: &str, text: &str) -> Self {
+        let kind = match role {
+            "you" => EntryKind::Input,
+            "agent" => EntryKind::Assistant,
+            _ => EntryKind::Detail,
+        };
+        let lines = match &kind {
+            EntryKind::Detail => vec![role.into(), String::new(), String::new()],
+            _ => vec![String::new()],
+        };
         let mut entry = Self {
-            lines: vec![role.to_owned(), String::new(), String::new()],
+            kind,
+            lines,
             ..Self::default()
         };
         entry.append(text);
@@ -22,7 +51,6 @@ impl Entry {
     }
 
     fn append(&mut self, text: &str) {
-        self.lines.pop(); // Trailing separator stays after the growing body.
         self.ends.truncate(self.lines.len().saturating_sub(1));
         for (index, mut part) in text.split('\n').enumerate() {
             if index > 0 {
@@ -43,10 +71,10 @@ impl Entry {
                 part = &part[take..];
             }
         }
-        self.lines.push(String::new());
     }
 
     fn measure(&mut self, width: u16) -> usize {
+        let width = self.kind.content_width(width);
         let mut rows = self.ends.last().copied().unwrap_or(0);
         for line in &self.lines[self.ends.len()..] {
             rows += Paragraph::new(line.as_str())
@@ -55,7 +83,10 @@ impl Entry {
                 .max(1);
             self.ends.push(rows);
         }
-        rows
+        if self.lines.is_empty() {
+            return 0;
+        }
+        rows + self.kind.padding() * 2 + 1
     }
 }
 
@@ -141,7 +172,7 @@ impl Transcript {
         }
     }
 
-    pub fn viewport(&mut self, width: u16, height: u16, palette: Palette) -> Paragraph<'static> {
+    pub fn viewport(&mut self, width: u16, height: u16, palette: Palette) -> view::Viewport {
         self.measure(width);
         let max_scroll = self
             .ends
@@ -157,40 +188,18 @@ impl Transcript {
             self.follow = true;
         }
         let start = self.ends.partition_point(|end| *end <= self.scroll);
-        let end_row = self.scroll.saturating_add(height as usize);
-        let mut before = start
+        let before = start
             .checked_sub(1)
             .map(|index| self.ends[index])
             .unwrap_or(0);
-        let mut first_row = None;
-        let mut lines = Vec::new();
-        for entry in &self.entries[start..] {
-            let local_scroll = self.scroll.saturating_sub(before);
-            let start_line = entry.ends.partition_point(|end| *end <= local_scroll);
-            for (index, text) in entry.lines.iter().enumerate().skip(start_line) {
-                let row = before + index.checked_sub(1).map(|i| entry.ends[i]).unwrap_or(0);
-                if row >= end_row {
-                    break;
-                }
-                first_row.get_or_insert(row);
-                let mut line = Line::raw(text.clone());
-                if index == 0 {
-                    line = line.fg(palette.role(text)).bold();
-                }
-                lines.push(line);
-            }
-            before += entry.ends.last().copied().unwrap_or(0);
-            if before >= end_row {
-                break;
-            }
-        }
-        Paragraph::new(Text::from(lines))
-            .style(palette.base())
-            .wrap(Wrap { trim: false })
-            .scroll((
-                self.scroll.saturating_sub(first_row.unwrap_or(self.scroll)) as u16,
-                0,
-            ))
+        view::Viewport::new(
+            &self.entries[start..],
+            before,
+            self.scroll,
+            width,
+            height,
+            palette,
+        )
     }
 
     pub fn move_by(&mut self, rows: isize) {
@@ -208,6 +217,53 @@ mod features {
     use super::*;
     use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
     use std::time::Instant;
+
+    #[test]
+    fn styled_messages_match_full_render_at_scrolled_and_resized_viewports() {
+        for theme in crate::theme::Theme::ALL {
+            for width in [80, 24, 8, 1] {
+                let palette = theme.palette();
+                let mut transcript = Transcript::default();
+                transcript.append(
+                    "you",
+                    &format!("START\n{}\nEND", "中文 👩‍💻 long input ".repeat(20)),
+                );
+                transcript.append("tool call", "read_file src/main.rs");
+                transcript.stream_delta("step", "attempt", "Response e\u{301}\n\ncontinues here");
+                transcript.append("you", "Second input\n\nwith blank lines");
+                transcript.append("agent", "Final response");
+                transcript.measure(width);
+                let total = transcript.ends.last().copied().unwrap() as u16;
+                let full_area = Rect::new(0, 0, width, total);
+                let mut reference = Buffer::empty(full_area);
+                reference.set_style(full_area, palette.base());
+                transcript
+                    .viewport(width, total, palette)
+                    .render(full_area, &mut reference);
+                let height = 7;
+                for offset in (0..total.saturating_sub(height)).step_by(3) {
+                    transcript.follow = false;
+                    transcript.scroll = offset as usize;
+                    let area = Rect::new(3, 2, width, height);
+                    let mut actual = Buffer::empty(area);
+                    actual.set_style(area, palette.base());
+                    transcript
+                        .viewport(width, height, palette)
+                        .render(area, &mut actual);
+                    for y in 0..height {
+                        for x in 0..width {
+                            assert_eq!(
+                                actual[(x + area.x, y + area.y)],
+                                reference[(x, y + offset)],
+                                "{theme:?} width {width} scroll {offset} cell ({x}, {y})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn long_unicode_transcript_scrolls_beyond_u16_and_resizes() {
         let mut transcript = Transcript::default();
@@ -234,7 +290,7 @@ mod features {
         }
         timings.sort();
         eprintln!(
-            "300k lines, initial wrap {preparation:?}, 1000 scroll+render frames {:?}, p50 {:?}, p95 {:?}",
+            "100k messages, initial wrap {preparation:?}, 1000 scroll+render frames {:?}, p50 {:?}, p95 {:?}",
             started.elapsed(),
             timings[500],
             timings[950]

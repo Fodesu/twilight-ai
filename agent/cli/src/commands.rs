@@ -1,4 +1,8 @@
 use crate::theme::Theme;
+use nucleo_matcher::{
+    Matcher, Utf32Str,
+    pattern::{CaseMatching, Normalization, Pattern},
+};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,100 +82,135 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
-pub fn choices(
-    text: &str,
-    models: &[Value],
-    settings: &Value,
-    theme: Theme,
-) -> Option<(Menu, Vec<Choice>)> {
-    if text.contains('\n') {
-        return None;
-    }
-    let command = text.strip_prefix('/')?;
-    let Some((name, query)) = command.split_once(' ') else {
-        return Some((
-            Menu::Commands,
-            COMMANDS
-                .iter()
-                .filter(|c| c.name.starts_with(command))
-                .map(|c| Choice {
-                    value: c.name.into(),
-                    label: format!("/{}", c.name),
-                    detail: c.hint.into(),
-                    current: false,
-                })
-                .collect(),
-        ));
-    };
-    let argument = query.trim();
-    let query = argument.to_lowercase();
-    let (menu, mut items) = match name {
-        "theme" => (
-            Menu::Themes,
-            Theme::ALL
-                .into_iter()
-                .map(|t| Choice {
-                    value: t.name().into(),
-                    label: t.name().into(),
-                    detail: t.description().into(),
-                    current: t == theme,
-                })
-                .collect::<Vec<_>>(),
-        ),
-        "model" => (
-            Menu::Models,
-            models
-                .iter()
-                .map(|m| {
-                    let id = m["id"].as_str().unwrap_or_default();
-                    Choice {
-                        value: id.into(),
-                        label: id.into(),
-                        detail: m["name"].as_str().unwrap_or_default().into(),
-                        current: settings["model"] == id,
-                    }
-                })
-                .collect(),
-        ),
-        "effort" => (
-            Menu::Effort,
-            [
-                ("default", "Use the provider's default reasoning settings"),
-                ("none", "Disable reasoning when supported by the model"),
-                ("minimal", "Minimal reasoning"),
-                ("low", "Lower reasoning effort"),
-                ("medium", "Balanced reasoning effort"),
-                ("high", "Higher reasoning effort"),
-                ("xhigh", "Extra-high reasoning effort"),
-                ("max", "Maximum reasoning effort"),
-            ]
+#[derive(Default)]
+pub struct Search {
+    matcher: Matcher,
+    buffer: Vec<char>,
+}
+
+impl Search {
+    fn fuzzy_choices(&mut self, items: Vec<Choice>, query: &str) -> Vec<Choice> {
+        if query.is_empty() {
+            return items;
+        }
+        let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+        let mut matched = items
             .into_iter()
-            .map(|(level, detail)| Choice {
-                value: level.into(),
-                label: level.into(),
-                detail: detail.into(),
-                current: settings["effort"].as_str().unwrap_or_default()
-                    == if level == "default" { "" } else { level },
+            .filter_map(|item| {
+                let score = pattern
+                    .score(
+                        Utf32Str::new(&item.value, &mut self.buffer),
+                        &mut self.matcher,
+                    )
+                    .map(|score| (true, score))
+                    .or_else(|| {
+                        pattern
+                            .score(
+                                Utf32Str::new(&item.detail, &mut self.buffer),
+                                &mut self.matcher,
+                            )
+                            .map(|score| (false, score))
+                    })?;
+                Some((score, item))
             })
-            .collect(),
-        ),
-        _ => return None,
-    };
-    items.retain(|item| {
-        format!("{} {}", item.label, item.detail)
-            .to_lowercase()
-            .contains(&query)
-    });
-    if menu == Menu::Models
-        && !query.is_empty()
-        && !models.iter().any(|m| m["id"].as_str() == Some(argument))
-    {
-        items.push(Choice {
-            value: argument.into(),
-            label: argument.into(),
-            detail: "Use this model ID".into(),
-            current: false,
-        });
+            .collect::<Vec<_>>();
+        matched.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        matched.into_iter().map(|(_, item)| item).collect()
     }
-    Some((menu, items))
+
+    pub fn choices(
+        &mut self,
+        text: &str,
+        models: &[Value],
+        settings: &Value,
+        theme: Theme,
+    ) -> Option<(Menu, Vec<Choice>)> {
+        if text.contains('\n') {
+            return None;
+        }
+        let command = text.strip_prefix('/')?;
+        let Some((name, query)) = command.split_once(' ') else {
+            return Some((
+                Menu::Commands,
+                self.fuzzy_choices(
+                    COMMANDS
+                        .iter()
+                        .map(|c| Choice {
+                            value: c.name.into(),
+                            label: format!("/{}", c.name),
+                            detail: c.hint.into(),
+                            current: false,
+                        })
+                        .collect(),
+                    command,
+                ),
+            ));
+        };
+        let argument = query.trim();
+        let (menu, items) = match name {
+            "theme" => (
+                Menu::Themes,
+                Theme::ALL
+                    .into_iter()
+                    .map(|t| Choice {
+                        value: t.name().into(),
+                        label: t.name().into(),
+                        detail: t.description().into(),
+                        current: t == theme,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            "model" => (
+                Menu::Models,
+                models
+                    .iter()
+                    .map(|m| {
+                        let id = m["id"].as_str().unwrap_or_default();
+                        Choice {
+                            value: id.into(),
+                            label: id.into(),
+                            detail: m["name"].as_str().unwrap_or_default().into(),
+                            current: settings["model"] == id,
+                        }
+                    })
+                    .collect(),
+            ),
+            "effort" => (
+                Menu::Effort,
+                [
+                    ("default", "Use the provider's default reasoning settings"),
+                    ("none", "Disable reasoning when supported by the model"),
+                    ("minimal", "Minimal reasoning"),
+                    ("low", "Lower reasoning effort"),
+                    ("medium", "Balanced reasoning effort"),
+                    ("high", "Higher reasoning effort"),
+                    ("xhigh", "Extra-high reasoning effort"),
+                    ("max", "Maximum reasoning effort"),
+                ]
+                .into_iter()
+                .map(|(level, detail)| Choice {
+                    value: level.into(),
+                    label: level.into(),
+                    detail: detail.into(),
+                    current: settings["effort"].as_str().unwrap_or_default()
+                        == if level == "default" { "" } else { level },
+                })
+                .collect(),
+            ),
+            _ => return None,
+        };
+        let mut items = self.fuzzy_choices(items, argument);
+        if menu == Menu::Models
+            && !argument.is_empty()
+            && !models.iter().any(|m| m["id"].as_str() == Some(argument))
+        {
+            items.push(Choice {
+                value: argument.into(),
+                label: argument.into(),
+                detail: "Use this model ID".into(),
+                current: false,
+            });
+        }
+        Some((menu, items))
+    }
 }

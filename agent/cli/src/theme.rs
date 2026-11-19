@@ -132,10 +132,14 @@ impl Palette {
     pub fn base(self) -> Style {
         Style::new().fg(self.text).bg(self.bg)
     }
+    pub fn input(self) -> Style {
+        if self.panel == Color::Reset {
+            return Style::new().fg(Color::White).bg(Color::DarkGray);
+        }
+        Style::new().fg(self.text).bg(self.panel)
+    }
     pub fn role(self, role: &str) -> Color {
         match role {
-            "you" => self.accent,
-            "agent" => self.success,
             "approval" => self.warning,
             _ => self.muted,
         }

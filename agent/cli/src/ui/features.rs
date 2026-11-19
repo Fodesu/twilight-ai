@@ -17,6 +17,123 @@ fn render(app: &mut App, width: u16, height: u16) -> String {
 }
 
 #[test]
+fn messages_use_visual_hierarchy_without_conversation_role_titles() {
+    for theme in Theme::ALL {
+        let mut app = App {
+            theme,
+            ..App::default()
+        };
+        app.transcript
+            .append("you", "Build the terminal\n支持中文 👩‍💻");
+        app.transcript
+            .append("agent", "I will inspect the workspace.");
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let locate = |needle: &str| {
+            (0..buffer.area.height)
+                .find_map(|y| {
+                    let row = (0..buffer.area.width)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>();
+                    row.find(needle)
+                        .map(|index| (row[..index].chars().count() as u16, y))
+                })
+                .unwrap_or_else(|| panic!("missing {needle:?}"))
+        };
+        let (x, y) = locate("Build the terminal");
+        let palette = theme.palette();
+        assert_eq!(buffer[(x - 2, y)].symbol(), "│");
+        for position in [(x, y), (x - 1, y), (x, y - 1), (x, y + 2), (95, y)] {
+            assert_eq!(
+                buffer[position].bg,
+                palette.input().bg.unwrap(),
+                "{theme:?} {position:?}"
+            );
+        }
+        assert_ne!(buffer[(x, y)].bg, palette.bg, "{theme:?}");
+        let response = locate("I will inspect the workspace.");
+        assert_eq!(buffer[response].bg, palette.bg);
+        let screen = render(&mut app, 100, 30);
+        assert!(
+            !screen
+                .lines()
+                .any(|line| matches!(line.trim(), "you" | "agent"))
+        );
+        assert!(
+            screen.contains('支')
+                && screen.contains('持')
+                && screen.contains('中')
+                && screen.contains('文')
+        );
+        for (width, height) in [(40, 12), (10, 5), (1, 1)] {
+            render(&mut app, width, height);
+        }
+    }
+}
+
+#[tokio::test]
+async fn slash_commands_and_selectors_rank_fuzzy_matches_and_complete() {
+    let mut app = App {
+        models: vec![
+            json!({"id":"gpt-6.2-astra", "name":"Astra"}),
+            json!({"id":"gpt-6.2-sol", "name":"Sol"}),
+            json!({"id":"claude-sonnet-4", "name":"Claude"}),
+        ],
+        ..App::default()
+    };
+    let rpc = Rpc::new("http://127.0.0.1:1".into()).unwrap();
+    let (tx, _rx) = mpsc::channel(8);
+    for (query, kind, expected, completed) in [
+        ("/mdl", Menu::Commands, "model", "/model "),
+        ("/MDL", Menu::Commands, "model", "/model "),
+        ("/ssn", Menu::Commands, "sessions", "/sessions"),
+        ("/reasoning", Menu::Commands, "effort", "/effort "),
+        ("/title", Menu::Commands, "title", "/title "),
+        (
+            "/model g62a",
+            Menu::Models,
+            "gpt-6.2-astra",
+            "/model gpt-6.2-astra",
+        ),
+        ("/effort hgh", Menu::Effort, "high", "/effort high"),
+        ("/effort balanced", Menu::Effort, "medium", "/effort medium"),
+        (
+            "/theme tkn",
+            Menu::Themes,
+            "tokyo-night",
+            "/theme tokyo-night",
+        ),
+    ] {
+        app.editor.replace(query.into());
+        app.menu_state.select(Some(0));
+        let (menu, items) = app.menu().unwrap();
+        assert_eq!(menu, kind);
+        assert_eq!(
+            items.first().map(|i| i.value.as_str()),
+            Some(expected),
+            "{query}"
+        );
+        let screen = render(&mut app, 100, 30);
+        assert!(screen.contains(expected), "{query}");
+        input::handle_key(&mut app, KeyCode::Tab.into(), &rpc, "fixture", &tx);
+        assert_eq!(app.editor.text, completed, "{query}");
+    }
+    app.editor.replace("/zzzzzz".into());
+    assert!(app.menu().unwrap().1.is_empty());
+    assert!(render(&mut app, 100, 30).contains("No matches"));
+    app.editor.replace("/model private/custom-model".into());
+    assert_eq!(
+        app.menu().unwrap().1.last().unwrap().value,
+        "private/custom-model"
+    );
+    app.editor.replace("/model g62a".into());
+    input::handle_key(&mut app, KeyCode::Esc.into(), &rpc, "fixture", &tx);
+    assert!(app.menu().is_none());
+    assert_eq!(app.editor.text, "/model g62a");
+}
+
+#[test]
 fn configured_status_position_preserves_content_across_themes_and_sizes() {
     for theme in Theme::ALL {
         let mut app = App {

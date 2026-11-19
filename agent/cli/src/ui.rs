@@ -8,6 +8,7 @@ use crossterm::event::{self, Event, KeyEventKind};
 use ratatui::{DefaultTerminal, widgets::ListState};
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
@@ -35,6 +36,7 @@ struct App {
     theme: Theme,
     layout: TuiConfig,
     settings: Value,
+    search: RefCell<commands::Search>,
     models: Vec<Value>,
     models_loaded: bool,
     models_loading: bool,
@@ -119,7 +121,12 @@ impl App {
         if self.menu_dismissed {
             return None;
         }
-        commands::choices(&self.editor.text, &self.models, &self.settings, self.theme)
+        self.search.borrow_mut().choices(
+            &self.editor.text,
+            &self.models,
+            &self.settings,
+            self.theme,
+        )
     }
     fn visible_theme(&self) -> Theme {
         if let Some((Menu::Themes, items)) = self.menu()
