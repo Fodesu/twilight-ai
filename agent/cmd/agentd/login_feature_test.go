@@ -38,6 +38,33 @@ func TestLoginAndConfiguration(t *testing.T) {
 		t.Fatalf("build daemon: %s %v", out, err)
 	}
 	env := cleanAgentEnv()
+	// Client and daemon resolve defaults identically on every supported OS.
+	for _, fixture := range []struct {
+		name, xdg, override, want string
+	}{
+		{"home", "", "", filepath.Join(dir, ".config", "twilight", "config.json")},
+		{"xdg", filepath.Join(dir, "xdg"), "", filepath.Join(dir, "xdg", "twilight", "config.json")},
+		{"explicit environment", filepath.Join(dir, "xdg"), filepath.Join(dir, "custom.json"), filepath.Join(dir, "custom.json")},
+	} {
+		t.Run("config path "+fixture.name, func(t *testing.T) {
+			pathEnv := append(append([]string{}, env...), "HOME="+dir, "XDG_CONFIG_HOME="+fixture.xdg)
+			if fixture.override != "" {
+				pathEnv = append(pathEnv, "TWILIGHT_AGENT_CONFIG="+fixture.override)
+			}
+			client := exec.CommandContext(ctx, cli, "config", "path")
+			client.Env = pathEnv
+			out, err := client.CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != fixture.want {
+				t.Fatalf("client config path: %s %v, want %s", out, err, fixture.want)
+			}
+			server := exec.CommandContext(ctx, daemon, "--help")
+			server.Env = pathEnv
+			out, err = server.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), fixture.want) {
+				t.Fatalf("daemon config path: %s %v, want %s", out, err, fixture.want)
+			}
+		})
+	}
 	run := func(stdin string, extraEnv []string, args ...string) (string, error) {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, cli, append([]string{"--config", configPath}, args...)...)

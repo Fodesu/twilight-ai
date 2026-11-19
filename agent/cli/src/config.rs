@@ -144,26 +144,21 @@ pub struct ConfigFile {
     explicit: bool,
 }
 
+pub fn default_directory() -> Result<PathBuf> {
+    let root = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .context("could not find the user configuration directory")?;
+    Ok(root.join("twilight"))
+}
+
 impl ConfigFile {
     pub fn new(path: Option<PathBuf>) -> Result<Self> {
         let explicit = path.is_some();
         let path = match path {
             Some(path) => path,
-            None => {
-                let root = if cfg!(target_os = "macos") {
-                    PathBuf::from(std::env::var_os("HOME").context("HOME is unset")?)
-                        .join("Library/Application Support")
-                } else {
-                    std::env::var_os("XDG_CONFIG_HOME")
-                        .filter(|v| !v.is_empty())
-                        .map(PathBuf::from)
-                        .or_else(|| {
-                            std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".config"))
-                        })
-                        .context("could not find the user configuration directory")?
-                };
-                root.join("twilight/agent/config.json")
-            }
+            None => default_directory()?.join("config.json"),
         };
         // Resolve once so lock, credential, and config paths use the same directory.
         let path = std::path::absolute(path)?;

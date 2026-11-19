@@ -145,12 +145,5 @@ fn preference_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TWILIGHT_AGENT_UI_CONFIG") {
         return Some(PathBuf::from(path).join("theme"));
     }
-    let root = if cfg!(target_os = "macos") {
-        PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support")
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".config")))?
-    };
-    Some(root.join("twilight/agent-ui/theme"))
+    Some(crate::config::default_directory().ok()?.join("theme"))
 }

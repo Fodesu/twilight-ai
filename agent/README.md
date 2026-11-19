@@ -101,10 +101,8 @@ Switching providers through `login --provider` starts with that provider's defau
 endpoint and an empty model. Supply `--model` and optionally `--base-url` for the
 new connection. Logging in again to the same provider retains its settings.
 
-Both programs read `config.json` from the OS configuration directory under
-`twilight/agent`. On macOS this is
-`~/Library/Application Support/twilight/agent/config.json`. On Linux this is
-`${XDG_CONFIG_HOME:-$HOME/.config}/twilight/agent/config.json`.
+Both programs read `~/.config/twilight/config.json` on macOS and Linux.
+Setting `XDG_CONFIG_HOME` selects `$XDG_CONFIG_HOME/twilight/config.json`.
 `TWILIGHT_AGENT_CONFIG` or `--config PATH` selects another file in both programs.
 An explicitly selected file must exist for normal startup. `login` and
 `config init` can create it.
@@ -199,7 +197,7 @@ all requested tools during that invocation.
 saves it. Esc restores the current theme. Available themes are `twilight`
 (default), `catppuccin`, `tokyo-night`, `gruvbox`, `paper`, and `terminal`.
 `TWILIGHT_AGENT_THEME` overrides the saved startup preference. Preferences live
-in the OS user configuration directory under `twilight/agent-ui/theme`.
+in `~/.config/twilight/theme`, or `$XDG_CONFIG_HOME/twilight/theme` when set.
 `TWILIGHT_AGENT_UI_CONFIG` overrides the preference directory.
 
 `/model MODEL_ID` also accepts model IDs entered directly. Discovery uses the

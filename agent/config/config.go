@@ -31,11 +31,15 @@ func DefaultPath() (string, error) {
 	if path := os.Getenv("TWILIGHT_AGENT_CONFIG"); path != "" {
 		return path, nil
 	}
-	root, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
+	root := os.Getenv("XDG_CONFIG_HOME")
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		root = filepath.Join(home, ".config")
 	}
-	return filepath.Join(root, "twilight", "agent", "config.json"), nil
+	return filepath.Join(root, "twilight", "config.json"), nil
 }
 
 // Load permits an absent default configuration. An explicit path must exist.
