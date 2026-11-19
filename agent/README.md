@@ -227,9 +227,20 @@ all requested tools during that invocation.
 | `/theme` | Preview and choose a color theme |
 | `/model` | Discover, search, and choose a provider model |
 | `/effort` | Choose model reasoning intensity |
+| `/title` / `/title TEXT` | Generate a session title / rename the session |
+| F2 | Open or close warning details |
+| Up/Down, PgUp/PgDn, mouse wheel in warning details | Scroll warnings |
+| Esc in warning details | Close the warning panel |
 | `/new`, `/sessions`, `/resume SESSION_ID` | Create, list, resume sessions |
 | `/steer MESSAGE` | Deliver input to the active turn |
 | `/cancel`, `/help`, `/quit`, `/exit` | Session and interface commands |
+
+The two-line footer shows model and reasoning effort, workspace, and session
+title above shortcuts and any active warning count. Titles are generated from
+the first message after the first completed turn, using a separate provider
+request with a 20-second timeout. Generation failures use the first message as
+a fallback and appear in warning details. Titles persist across restarts, and
+manual renames take precedence over an in-progress generation.
 
 `/theme` previews the highlighted theme across the interface. Enter applies and
 saves it. Esc restores the current theme. Available themes are `twilight`

@@ -37,6 +37,11 @@ pub const COMMANDS: &[Command] = &[
         arguments: true,
     },
     Command {
+        name: "title",
+        hint: "Generate a session title, or rename with /title TEXT",
+        arguments: true,
+    },
+    Command {
         name: "new",
         hint: "Start a conversation",
         arguments: false,

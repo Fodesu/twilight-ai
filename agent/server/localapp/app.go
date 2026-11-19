@@ -45,30 +45,32 @@ type transcriptIndex struct {
 // App owns the process-local composition of durable Session state and the
 // module registry. Session writes remain fenced by Agent Core's lease handle.
 type App struct {
-	indexes         sync.Map
-	store           *filestore.Store
-	kernel          *sessionkernel.Kernel
-	started         time.Time
-	ctx             context.Context
-	cancel          context.CancelFunc
-	mu              sync.Mutex
-	active          map[session.SessionID]*activation
-	wg              sync.WaitGroup
-	closeOnce       sync.Once
-	closeErr        error
-	executions      storage.Executions
-	owner           string
-	tools           *workspaceTools
-	worker          *executor.Worker
-	backend         *local.LocalExecutor
-	progress        *executor.ProgressHub
-	execution       *coreruntime.Execution
-	preset          preset.PresetRef
-	settings        storage.Settings
-	providerModel   *sdk.Model
-	defaultModel    string
-	providerName    string
-	settingsVersion atomic.Uint64
+	indexes        sync.Map
+	store          *filestore.Store
+	kernel         *sessionkernel.Kernel
+	started        time.Time
+	ctx            context.Context
+	cancel         context.CancelFunc
+	mu             sync.Mutex
+	active         map[session.SessionID]*activation
+	wg             sync.WaitGroup
+	closeOnce      sync.Once
+	closeErr       error
+	executions     storage.Executions
+	owner          string
+	tools          *workspaceTools
+	worker         *executor.Worker
+	backend        *local.LocalExecutor
+	progress       *executor.ProgressHub
+	execution      *coreruntime.Execution
+	preset         preset.PresetRef
+	settings       storage.Settings
+	titles         storage.Titles
+	workspace      string
+	providerModel  *sdk.Model
+	defaultModel   string
+	providerName   string
+	sessionVersion atomic.Uint64
 }
 
 func Open(dataDir string) (*App, error) { return OpenWithOptions(dataDir, Options{}) }
@@ -97,7 +99,7 @@ func OpenWithOptions(dataDir string, options Options) (*App, error) {
 }
 
 func (a *App) GetStatus(context.Context, map[string]any) (map[string]any, error) {
-	return map[string]any{"status": "ready", "version": "0.1.0", "uptimeSeconds": time.Since(a.started).Seconds(), "providerConfigured": a.execution != nil}, nil
+	return map[string]any{"status": "ready", "version": "0.1.0", "uptimeSeconds": time.Since(a.started).Seconds(), "providerConfigured": a.execution != nil, "workspace": a.workspace}, nil
 }
 
 func (a *App) CreateSession(ctx context.Context, _ map[string]any) (map[string]any, error) {
@@ -121,7 +123,11 @@ func (a *App) ListSessions(ctx context.Context, req map[string]any) (map[string]
 	}
 	items := make([]any, 0, len(page.Items))
 	for _, record := range page.Items {
-		items = append(items, map[string]any{"sessionId": string(record.ID), "createdAtUnixMilli": record.CreatedAtUnixMilli})
+		title, err := a.titles.Get(ctx, record.ID)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, map[string]any{"sessionId": string(record.ID), "createdAtUnixMilli": record.CreatedAtUnixMilli, "title": title.Title})
 	}
 	return map[string]any{"sessions": items, "next": string(page.Next), "hasMore": page.More}, nil
 }
@@ -315,7 +321,11 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"sessionId": string(sid), "entries": entries, "nextOffset": end, "hasMore": end < len(ordered), "status": status, "responses": work.Responses, "error": lastError, "revision": work.Revision, "settings": settings}
+	title, err := a.titles.Get(ctx, sid)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"sessionId": string(sid), "entries": entries, "nextOffset": end, "hasMore": end < len(ordered), "status": status, "responses": work.Responses, "error": lastError, "revision": work.Revision, "settings": settings, "title": title.Title, "titleRevision": title.Revision}
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return nil, err
@@ -328,7 +338,8 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 func (a *App) Methods() connectrpc.Methods {
 	return connectrpc.Methods{GetStatus: a.GetStatus, ListSessions: a.ListSessions, CreateSession: a.CreateSession,
 		GetTranscript: a.GetTranscript, SendMessage: a.SendMessage, CancelTurn: a.CancelTurn, RespondToTool: a.RespondToTool, WatchSession: a.WatchSession,
-		ListModels: a.ListModels, GetSessionSettings: a.GetSessionSettings, SetSessionSettings: a.SetSessionSettings}
+		ListModels: a.ListModels, GetSessionSettings: a.GetSessionSettings, SetSessionSettings: a.SetSessionSettings,
+		SetSessionTitle: a.SetSessionTitle, GenerateSessionTitle: a.GenerateSessionTitle}
 }
 
 func stringField(values map[string]any, name string) string {

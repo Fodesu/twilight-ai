@@ -16,6 +16,122 @@ fn render(app: &mut App, width: u16, height: u16) -> String {
         .join("\n")
 }
 
+#[test]
+fn footer_metadata_and_conditional_warnings_stay_below_the_editor() {
+    let mut app = App {
+        settings: json!({"model":"GPT-6.2-Astra", "effort":"high"}),
+        workspace: "~/Project/twilight-ai".into(),
+        title: "构建 agentcore 本地 Rust CLI/TUI".into(),
+        ..App::default()
+    };
+    app.editor.replace("continue editing".into());
+    app.transcript.append("agent", "Ready to continue");
+    let screen = render(&mut app, 140, 30);
+    let rows = screen.lines().collect::<Vec<_>>();
+    let metadata = rows[28];
+    assert!(
+        metadata.contains("GPT-6.2-Astra high · ~/Project/twilight-ai · "),
+        "{metadata}"
+    );
+    assert!(metadata.contains('构') && metadata.contains("agentcore"));
+    assert!(rows[29].contains("/ commands"));
+    assert!(!screen.contains("local agent") && !screen.contains("session fixture"));
+    assert!(!screen.contains("f2 to view"));
+    assert!(screen.find("continue editing").unwrap() < screen.find("GPT-6.2-Astra").unwrap());
+
+    app.warn("provider", "Model discovery failed");
+    app.warn("turn", "Provider request failed");
+    app.warn("turn", "Provider request failed");
+    let screen = render(&mut app, 140, 30);
+    assert!(
+        screen
+            .lines()
+            .last()
+            .unwrap()
+            .trim_end()
+            .ends_with("⚠ 2 warnings · f2 to view")
+    );
+    assert!(!screen.contains("Model discovery failed"));
+    assert!(warning_key(&mut app, KeyEvent::from(KeyCode::F(2))));
+    assert!(render(&mut app, 140, 30).contains("Model discovery failed"));
+    assert!(warning_key(&mut app, KeyEvent::from(KeyCode::Esc)));
+    assert!(!app.warnings_open);
+    assert_eq!(app.editor.text, "continue editing");
+
+    app.warn("turn", "");
+    assert!(render(&mut app, 140, 30).contains("⚠ 1 warning · f2 to view"));
+    app.warn("provider", "");
+    assert!(!render(&mut app, 140, 30).contains("f2 to view"));
+    assert!(warning_key(&mut app, KeyEvent::from(KeyCode::F(2))));
+    assert!(!app.warnings_open);
+}
+
+#[test]
+fn footer_and_warning_viewer_handle_resizes_and_unicode_without_moving_history() {
+    let mut app = App {
+        settings: json!({"model":"a-long-provider-model", "effort":"high"}),
+        workspace: "~/Project/很长的工作目录/terminal".into(),
+        title: "修复终端 👩‍💻 流式渲染 e\u{301}".into(),
+        ..App::default()
+    };
+    app.transcript.append("agent", "Position stays here");
+    let before = render(&mut app, 100, 32);
+    app.warn(
+        "provider",
+        (0..100)
+            .map(|n| format!("Warning detail {n}\n"))
+            .collect::<String>(),
+    );
+    warning_key(&mut app, KeyEvent::from(KeyCode::F(2)));
+    warning_key(&mut app, KeyEvent::from(KeyCode::End));
+    let screen = render(&mut app, 100, 32);
+    assert!(screen.contains("Warning detail 99"));
+    assert!(app.warning_scroll > 0);
+    for theme in Theme::ALL {
+        app.theme = theme;
+        for (width, height) in [(120, 40), (80, 24), (40, 12), (10, 5), (1, 1)] {
+            render(&mut app, width, height);
+        }
+    }
+    app.theme = Theme::Twilight;
+    warning_key(&mut app, KeyEvent::from(KeyCode::F(2)));
+    let after = render(&mut app, 100, 32);
+    assert_eq!(
+        before
+            .lines()
+            .position(|line| line.contains("Position stays here")),
+        after
+            .lines()
+            .position(|line| line.contains("Position stays here")),
+    );
+}
+
+#[test]
+fn title_updates_preserve_newer_manual_edits_and_snapshot_history() {
+    let mut app = App::default();
+    apply(
+        &mut app,
+        json!({"type":"snapshot", "status":"running", "title":"", "titleRevision":0,
+        "entries":[{"kind":"input","id":"first","text":"构建本地 agent\n支持 tui"}]}),
+    );
+    assert_eq!(app.title_preview, "构建本地 agent 支持 tui");
+    app.update_title(&json!({"title":"Manual title", "titleRevision":2}));
+    apply(
+        &mut app,
+        json!({"type":"snapshot", "status":"running", "title":"Generated title", "titleRevision":1}),
+    );
+    assert_eq!(app.title, "Manual title");
+    assert_eq!(app.history.len(), 1);
+    assert!(render(&mut app, 100, 24).contains("Manual title"));
+    if let Some(home) = std::env::var_os("HOME") {
+        let path = std::path::Path::new(&home).join("Project/twilight-ai");
+        assert_eq!(
+            display_workspace(&path.to_string_lossy()),
+            "~/Project/twilight-ai"
+        );
+    }
+}
+
 #[tokio::test]
 async fn slash_selectors_preview_complete_and_dismiss() {
     let mut app = App {

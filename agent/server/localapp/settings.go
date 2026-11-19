@@ -148,7 +148,7 @@ func (a *App) SetSessionSettings(ctx context.Context, req map[string]any) (map[s
 		return nil, err
 	}
 	actor.runtime = runtime
-	a.settingsVersion.Add(1)
+	a.sessionVersion.Add(1)
 	return a.settingsValue(value), nil
 }
 func (a *App) runtimeFor(actor *activation, value storage.SessionSettings) (*coreruntime.SessionRuntime, error) {

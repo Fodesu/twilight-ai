@@ -50,14 +50,20 @@ type activation struct {
 
 func (a *App) configure(dataDir string, options Options) error {
 	a.settings = storage.Settings{Records: storage.Records{Root: filepath.Join(dataDir, "records")}}
+	a.titles = storage.Titles{Records: a.settings.Records}
+	if options.Workspace == "" {
+		options.Workspace = "."
+	}
+	workspace, err := filepath.Abs(options.Workspace)
+	if err != nil {
+		return err
+	}
+	a.workspace = workspace
 	if options.Model == nil {
 		return nil
 	}
 	if options.ModelID == "" {
 		return errors.New("model identity is required")
-	}
-	if options.Workspace == "" {
-		options.Workspace = "."
 	}
 	if options.ContextWindow == 0 {
 		options.ContextWindow = 128000
@@ -70,6 +76,7 @@ func (a *App) configure(dataDir string, options Options) error {
 		return err
 	}
 	a.tools = host
+	a.workspace = host.path
 	// One data directory belongs to one workspace. Frozen execution targets
 	// must continue to identify the same files after a daemon restart.
 	workspaceFile := filepath.Join(dataDir, "workspace")

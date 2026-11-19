@@ -11,13 +11,16 @@ use crossterm::{
 use ratatui::{DefaultTerminal, widgets::ListState};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
+    collections::{BTreeMap, HashMap, HashSet},
+    time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
 #[cfg(test)]
 mod features;
 mod view;
+
+const PROVIDER_WARNING: &str =
+    "Configure a model with twilight-agent login --model MODEL_ID, then restart agentd";
 
 #[derive(Default)]
 struct Editor {
@@ -66,6 +69,15 @@ struct App {
     menu_state: ListState,
     menu_dismissed: bool,
     notice: String,
+    notice_until: Option<Instant>,
+    workspace: String,
+    title: String,
+    title_preview: String,
+    title_revision: u64,
+    title_requested: bool,
+    warnings: BTreeMap<String, String>,
+    warnings_open: bool,
+    warning_scroll: u16,
     transcript: Transcript,
     seen: HashSet<String>,
     editor: Editor,
@@ -82,6 +94,28 @@ struct App {
     quit: bool,
 }
 impl App {
+    fn notify(&mut self, text: impl Into<String>) {
+        self.notice = text.into();
+        self.notice_until = Some(Instant::now() + Duration::from_secs(5));
+    }
+    fn warn(&mut self, source: &str, text: impl AsRef<str>) {
+        let text = text.as_ref().trim();
+        if text.is_empty() {
+            self.warnings.remove(source);
+        } else {
+            self.warnings
+                .insert(source.into(), text.chars().take(4096).collect());
+        }
+    }
+    fn update_title(&mut self, value: &Value) {
+        if let Some(title) = value["title"].as_str() {
+            let revision = value["titleRevision"].as_u64().unwrap_or(0);
+            if revision >= self.title_revision {
+                self.title = title.into();
+                self.title_revision = revision;
+            }
+        }
+    }
     fn menu(&self) -> Option<(Menu, Vec<commands::Choice>)> {
         if self.menu_dismissed {
             return None;
@@ -174,6 +208,7 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
     let (tx, mut rx) = mpsc::channel(128);
     let mut app = App {
         theme: Theme::load(),
+        workspace: display_workspace(status["workspace"].as_str().unwrap_or_default()),
         settings: rpc
             .call("GetSessionSettings", json!({"sessionId":session}))
             .await?,
@@ -181,12 +216,14 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
         status: if status["providerConfigured"] == true {
             "Connecting…".into()
         } else {
-            "Configure a model with twilight-agent login --model MODEL_ID, then restart agentd"
-                .into()
+            "idle".into()
         },
         dirty: true,
         ..App::default()
     };
+    if status["providerConfigured"] != true {
+        app.warn("provider", PROVIDER_WARNING);
+    }
     let mut stream = watch(rpc.clone(), session.clone(), tx.clone());
     app.transcript.tail();
     execute!(
@@ -209,7 +246,10 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
                     }
                     match frame {
                         Ok(value) => apply(&mut app, value),
-                        Err(error) => app.status = format!("{error} · reconnecting"),
+                        Err(error) => {
+                            app.status = "reconnecting".into();
+                            app.warn("connection", error);
+                        }
                     }
                 }
                 Update::Action {
@@ -241,6 +281,14 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
                                 app.sending = false;
                                 app.running = false;
                                 app.progress_sequences.clear();
+                                app.title.clear();
+                                app.title_preview.clear();
+                                app.title_revision = 0;
+                                app.title_requested = false;
+                                app.warnings.clear();
+                                app.warnings_open = false;
+                                app.warning_scroll = 0;
+                                app.notice.clear();
                                 app.models_loaded = false;
                                 app.models_loading = false;
                                 stream = watch(rpc.clone(), session.clone(), tx.clone());
@@ -249,18 +297,31 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
                                 app.models_loading = false;
                                 app.models =
                                     value["models"].as_array().cloned().unwrap_or_default();
-                                app.notice =
-                                    value["warning"].as_str().unwrap_or_default().to_owned();
+                            }
+                            app.warn(&method, value["warning"].as_str().unwrap_or_default());
+                            if method == "SetSessionTitle" || method == "GenerateSessionTitle" {
+                                app.update_title(&value);
+                                if method == "SetSessionTitle" {
+                                    app.warn("GenerateSessionTitle", "");
+                                    app.notify("Session title saved");
+                                } else {
+                                    app.notice.clear();
+                                    app.notice_until = None;
+                                }
                             }
                             if method == "SetSessionSettings" {
                                 app.settings = value.clone();
-                                app.notice = "Model settings saved · apply to the next turn".into();
+                                app.notify("Model settings saved · apply to the next turn");
                             }
                             if method == "ListSessions" {
                                 for item in value["sessions"].as_array().into_iter().flatten() {
                                     app.transcript.append(
                                         "session",
-                                        item["sessionId"].as_str().unwrap_or_default(),
+                                        &format!(
+                                            "{}  {}",
+                                            item["sessionId"].as_str().unwrap_or_default(),
+                                            item["title"].as_str().unwrap_or_default()
+                                        ),
                                     );
                                 }
                             }
@@ -272,7 +333,9 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
                             if method == "ListModels" {
                                 app.models_loading = false;
                             }
-                            app.notice = error;
+                            app.warn(&method, error);
+                            app.notice.clear();
+                            app.notice_until = None;
                             if let Some(draft) = draft
                                 && app.editor.text.is_empty()
                             {
@@ -282,6 +345,23 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
                     }
                 }
             }
+            app.dirty = true;
+        }
+        if app.title.is_empty()
+            && !app.title_requested
+            && !app.history.is_empty()
+            && !app.sending
+            && app.status == "idle"
+        {
+            app.title_requested = true;
+            action(&rpc, &session, "GenerateSessionTitle", json!({}), &tx, None);
+        }
+        if app
+            .notice_until
+            .is_some_and(|until| Instant::now() >= until)
+        {
+            app.notice.clear();
+            app.notice_until = None;
             app.dirty = true;
         }
         if app.dirty {
@@ -294,12 +374,18 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
         let old_text = app.editor.text.clone();
         match event::read()? {
             Event::Resize(_, _) => app.dirty = true,
-            Event::Paste(text) => {
+            Event::Paste(text) if !app.warnings_open => {
                 app.editor.insert(&text);
                 app.dirty = true;
             }
             Event::Mouse(mouse) => {
                 match mouse.kind {
+                    event::MouseEventKind::ScrollUp if app.warnings_open => {
+                        app.warning_scroll = app.warning_scroll.saturating_sub(3)
+                    }
+                    event::MouseEventKind::ScrollDown if app.warnings_open => {
+                        app.warning_scroll = app.warning_scroll.saturating_add(3)
+                    }
                     event::MouseEventKind::ScrollUp => app.transcript.move_by(-3),
                     event::MouseEventKind::ScrollDown => app.transcript.move_by(3),
                     _ => {}
@@ -311,7 +397,7 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
             {
                 let control = key.modifiers.contains(KeyModifiers::CONTROL);
                 let alt = key.modifiers.contains(KeyModifiers::ALT);
-                if !menu_key(&mut app, key, &rpc, &session, &tx) {
+                if !warning_key(&mut app, key) && !menu_key(&mut app, key, &rpc, &session, &tx) {
                     match key.code {
                         KeyCode::Char('q') if control => app.quit = true,
                         KeyCode::Char('c') if control => {
@@ -451,8 +537,19 @@ fn apply(app: &mut App, value: Value) {
     if value["type"] != "snapshot" {
         return;
     }
+    app.warn("connection", "");
+    app.update_title(&value);
     if value["settings"].is_object() {
         app.settings = value["settings"].clone();
+        if app.settings["model"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+        {
+            app.warn("provider", PROVIDER_WARNING);
+        } else {
+            app.warn("provider", "");
+        }
     }
     for entry in value["entries"].as_array().into_iter().flatten() {
         let id = entry["id"].as_str().unwrap_or_default();
@@ -469,6 +566,13 @@ fn apply(app: &mut App, value: Value) {
         };
         let text = entry["text"].as_str().unwrap_or_default();
         if role == "you" {
+            if app.history.is_empty() {
+                app.title_preview = text
+                    .chars()
+                    .take(48)
+                    .map(|ch| if ch.is_control() { ' ' } else { ch })
+                    .collect();
+            }
             app.history.push(text.to_owned());
             app.history_index = app.history.len();
         }
@@ -501,9 +605,7 @@ fn apply(app: &mut App, value: Value) {
     }
     app.status = value["status"].as_str().unwrap_or("idle").to_owned();
     app.running = value["status"] == "running";
-    if let Some(error) = value["error"].as_str().filter(|error| !error.is_empty()) {
-        app.status = error.to_owned();
-    }
+    app.warn("turn", value["error"].as_str().unwrap_or_default());
     if value["status"] == "idle" && value["hasMore"] != true {
         app.transcript.discard_streams();
     }
@@ -524,13 +626,19 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
         "/theme" => {
             if let Some(theme) = Theme::parse(argument.trim()) {
                 app.theme = theme;
-                app.notice = match theme.save() {
-                    Ok(()) => format!("Theme saved · {}", theme.name()),
-                    Err(error) => format!("Theme applied · could not save preference · {error}"),
-                };
+                match theme.save() {
+                    Ok(()) => {
+                        app.warn("theme", "");
+                        app.notify(format!("Theme saved · {}", theme.name()));
+                    }
+                    Err(error) => app.warn(
+                        "theme",
+                        format!("Could not save theme preference · {error}"),
+                    ),
+                }
                 app.editor = Editor::default();
             } else {
-                app.notice = "Choose a theme from /theme".into();
+                app.notify("Choose a theme from /theme");
             }
             return;
         }
@@ -550,7 +658,24 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
                 Some(text.clone()),
             );
             app.editor = Editor::default();
-            app.notice = "Saving model settings…".into();
+            app.notify("Saving model settings…");
+            return;
+        }
+        "/title" => {
+            let title = argument.trim();
+            let (method, body) = if title.is_empty() {
+                ("GenerateSessionTitle", json!({"force":true}))
+            } else {
+                ("SetSessionTitle", json!({"title":title}))
+            };
+            app.title_requested = true;
+            action(rpc, session, method, body, tx, Some(text.clone()));
+            app.editor = Editor::default();
+            app.notify(if title.is_empty() {
+                "Generating session title…"
+            } else {
+                "Saving session title…"
+            });
             return;
         }
         _ => {}
@@ -576,6 +701,8 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
                 "Approval details are available in scrollback.\n",
                 "/new · /sessions · /resume SESSION_ID · /cancel · /help · /quit\n",
                 "/model · /effort · /theme open searchable selectors\n",
+                "/title generates a title · /title TEXT renames the session\n",
+                "F2 view warnings · Esc close warnings\n",
                 "↑↓ navigate suggestions · Tab complete · Enter select · Esc dismiss\n",
                 "Prefix a message with /steer to deliver it to the active turn."
             ),
@@ -594,7 +721,9 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
         }
         _ => {
             if text.starts_with('/') && !text.starts_with("/steer ") {
-                app.notice = format!("Unknown command · {command}. Type / to browse commands.");
+                app.notify(format!(
+                    "Unknown command · {command}. Type / to browse commands."
+                ));
                 return;
             }
             let (placement, message) = match text.strip_prefix("/steer ") {
@@ -616,6 +745,43 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
         }
     }
     app.editor = Editor::default();
+}
+
+fn display_workspace(path: &str) -> String {
+    let path = std::path::Path::new(path);
+    if let Some(home) = std::env::var_os("HOME")
+        && let Ok(relative) = path.strip_prefix(home)
+    {
+        return if relative.as_os_str().is_empty() {
+            "~".into()
+        } else {
+            format!("~/{}", relative.display())
+        };
+    }
+    path.display().to_string()
+}
+
+fn warning_key(app: &mut App, key: KeyEvent) -> bool {
+    if key.code == KeyCode::F(2) {
+        app.warnings_open = !app.warnings_open && !app.warnings.is_empty();
+        app.warning_scroll = 0;
+        return true;
+    }
+    if !app.warnings_open {
+        return false;
+    }
+    match key.code {
+        KeyCode::Esc => app.warnings_open = false,
+        KeyCode::Up => app.warning_scroll = app.warning_scroll.saturating_sub(1),
+        KeyCode::Down => app.warning_scroll = app.warning_scroll.saturating_add(1),
+        KeyCode::PageUp => app.warning_scroll = app.warning_scroll.saturating_sub(10),
+        KeyCode::PageDown => app.warning_scroll = app.warning_scroll.saturating_add(10),
+        KeyCode::Home => app.warning_scroll = 0,
+        KeyCode::End => app.warning_scroll = u16::MAX,
+        KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => app.quit = true,
+        _ => {}
+    }
+    true
 }
 
 fn menu_key(

@@ -10,6 +10,8 @@ import "google/protobuf/struct.proto";
 // Struct values so Go and Rust clients can evolve optional UI fields without
 // coupling the durable Agent Core event schema to presentation concerns.
 service AgentService {
+  rpc SetSessionTitle(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc GenerateSessionTitle(google.protobuf.Struct) returns (google.protobuf.Struct);
   rpc ListModels(google.protobuf.Struct) returns (google.protobuf.Struct);
   rpc GetSessionSettings(google.protobuf.Struct) returns (google.protobuf.Struct);
   rpc SetSessionSettings(google.protobuf.Struct) returns (google.protobuf.Struct);
