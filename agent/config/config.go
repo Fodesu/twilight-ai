@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -58,17 +59,73 @@ func Load(path string, explicit bool) (Config, error) {
 	return c, nil
 }
 
-func (c *Config) ApplyEnv() {
-	for name, target := range map[string]*string{
-		"TWILIGHT_AGENT_PROVIDER": &c.Provider,
-		"TWILIGHT_AGENT_MODEL":    &c.Model,
-		"TWILIGHT_AGENT_BASE_URL": &c.BaseURL,
-		"TWILIGHT_AGENT_RPC":      &c.RPC,
-		"TWILIGHT_AGENT_HOME":     &c.DataDir,
-	} {
-		if value, ok := os.LookupEnv(name); ok {
-			*target = value
+func (c *Config) ApplyEnv() error {
+	return c.Resolve(nil)
+}
+
+// Resolve applies environment values and explicit flags before expanding
+// references. A replaced file value does not need its referenced variables.
+func (c *Config) Resolve(overrides map[string]string) error {
+	valueFor := func(field, name string) (string, bool) {
+		if value, ok := overrides[field]; ok {
+			return value, true
 		}
+		return os.LookupEnv(name)
+	}
+	// HOME is the existing data-directory override. DATA_DIR is its field-named
+	// equivalent and takes precedence when both variables are present.
+	if value, ok := os.LookupEnv("TWILIGHT_AGENT_HOME"); ok {
+		c.DataDir = value
+	}
+	for _, field := range []struct {
+		name   string
+		target *string
+	}{
+		{"provider", &c.Provider},
+		{"model", &c.Model},
+		{"base_url", &c.BaseURL},
+		{"rpc", &c.RPC},
+		{"listen", &c.Listen},
+		{"data_dir", &c.DataDir},
+		{"workspace", &c.Workspace},
+	} {
+		if value, ok := valueFor(field.name, "TWILIGHT_AGENT_"+strings.ToUpper(field.name)); ok {
+			*field.target = value
+		}
+		value, err := expandReferences(*field.target, field.name)
+		if err != nil {
+			return err
+		}
+		*field.target = value
+	}
+	if value, ok := valueFor("context_window", "TWILIGHT_AGENT_CONTEXT_WINDOW"); ok {
+		window, err := strconv.Atoi(value)
+		if err != nil || window <= 0 {
+			return errors.New("TWILIGHT_AGENT_CONTEXT_WINDOW or --context-window must be a positive integer")
+		}
+		c.ContextWindow = window
+	}
+	return nil
+}
+
+func expandReferences(value, field string) (string, error) {
+	var result strings.Builder
+	for {
+		before, rest, found := strings.Cut(value, "${")
+		result.WriteString(before)
+		if !found {
+			return result.String(), nil
+		}
+		name, after, closed := strings.Cut(rest, "}")
+		if !closed || name == "" {
+			return "", fmt.Errorf("%s contains an invalid environment reference", field)
+		}
+		replacement, exists := os.LookupEnv(name)
+		if !exists {
+			return "", fmt.Errorf("%s references unset environment variable %s", field, name)
+		}
+		result.WriteString(replacement)
+		value = after
 	}
 }
 

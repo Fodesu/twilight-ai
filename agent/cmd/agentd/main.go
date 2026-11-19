@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,40 +20,36 @@ import (
 )
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	defaultConfig, err := config.DefaultPath()
 	if err != nil {
 		slog.Error("find configuration directory", "error", err)
 		os.Exit(1)
 	}
 	configPath := flag.String("config", defaultConfig, "shared agent JSON configuration")
-	address := flag.String("listen", "127.0.0.1:7337", "local Connect RPC listener")
-	dataDir := flag.String("data-dir", defaultDataDir(), "local agent data directory")
-	workspace := flag.String("workspace", ".", "coding workspace")
-	contextWindow := flag.Int("context-window", 128000, "provider context window in tokens")
+	flag.String("listen", "127.0.0.1:7337", "local Connect RPC listener")
+	flag.String("data-dir", defaultDataDir(), "local agent data directory")
+	flag.String("workspace", ".", "coding workspace")
+	flag.Int("context-window", 128000, "provider context window in tokens")
 	flag.Parse()
 
 	changed := map[string]bool{}
-	flag.Visit(func(f *flag.Flag) { changed[f.Name] = true })
+	overrides := map[string]string{}
+	flag.Visit(func(f *flag.Flag) {
+		changed[f.Name] = true
+		overrides[strings.ReplaceAll(f.Name, "-", "_")] = f.Value.String()
+	})
 	c, err := config.Load(*configPath, changed["config"] || os.Getenv("TWILIGHT_AGENT_CONFIG") != "")
 	if err != nil {
 		slog.Error("load configuration", "error", err)
 		os.Exit(1)
 	}
-	c.ApplyEnv()
-	if changed["listen"] {
-		c.Listen = *address
-	}
-	if changed["data-dir"] {
-		c.DataDir = *dataDir
+	if err := c.Resolve(overrides); err != nil {
+		slog.Error("resolve configuration", "error", err)
+		os.Exit(1)
 	}
 	if c.DataDir == "" {
 		c.DataDir = defaultDataDir()
-	}
-	if changed["workspace"] {
-		c.Workspace = *workspace
-	}
-	if changed["context-window"] {
-		c.ContextWindow = *contextWindow
 	}
 	if err := c.Validate(); err != nil {
 		slog.Error("invalid configuration", "error", err)
@@ -87,6 +84,7 @@ func main() {
 	defer app.Close()
 	server := &http.Server{
 		Handler:           connectrpc.NewHandler(app.Methods()),
+		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -107,9 +105,6 @@ func main() {
 }
 
 func defaultDataDir() string {
-	if dir := os.Getenv("TWILIGHT_AGENT_HOME"); dir != "" {
-		return dir
-	}
 	config, err := os.UserConfigDir()
 	if err != nil {
 		return filepath.Join(".", ".twilight-agent")

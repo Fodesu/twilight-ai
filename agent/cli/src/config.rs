@@ -39,18 +39,42 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn apply_env(&mut self) {
-        for (name, target) in [
-            ("TWILIGHT_AGENT_PROVIDER", &mut self.provider),
-            ("TWILIGHT_AGENT_MODEL", &mut self.model),
-            ("TWILIGHT_AGENT_BASE_URL", &mut self.base_url),
-            ("TWILIGHT_AGENT_RPC", &mut self.rpc),
-            ("TWILIGHT_AGENT_HOME", &mut self.data_dir),
+    pub fn apply_env(&mut self) -> Result<()> {
+        self.resolve(None)
+    }
+
+    pub fn resolve(&mut self, rpc_override: Option<String>) -> Result<()> {
+        if let Ok(value) = std::env::var("TWILIGHT_AGENT_HOME") {
+            self.data_dir = value;
+        }
+        for (field, target) in [
+            ("provider", &mut self.provider),
+            ("model", &mut self.model),
+            ("base_url", &mut self.base_url),
+            ("rpc", &mut self.rpc),
+            ("listen", &mut self.listen),
+            ("data_dir", &mut self.data_dir),
+            ("workspace", &mut self.workspace),
         ] {
-            if let Ok(value) = std::env::var(name) {
+            let name = format!("TWILIGHT_AGENT_{}", field.to_uppercase());
+            if let Ok(value) = std::env::var(&name) {
                 *target = value;
             }
+            if field == "rpc"
+                && let Some(value) = &rpc_override
+            {
+                *target = value.clone();
+            }
+            *target = expand_references(target, field)?;
         }
+        if let Ok(value) = std::env::var("TWILIGHT_AGENT_CONTEXT_WINDOW") {
+            self.context_window = value
+                .parse::<u64>()
+                .ok()
+                .filter(|window| *window > 0 && *window <= i64::MAX as u64)
+                .context("TWILIGHT_AGENT_CONTEXT_WINDOW must be a positive integer")?;
+        }
+        Ok(())
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -94,6 +118,23 @@ impl Config {
             _ => "OPENAI_API_KEY",
         }
     }
+}
+
+fn expand_references(mut value: &str, field: &str) -> Result<String> {
+    let mut result = String::new();
+    while let Some((before, rest)) = value.split_once("${") {
+        result.push_str(before);
+        let (name, after) = rest
+            .split_once('}')
+            .filter(|(name, _)| !name.is_empty())
+            .with_context(|| format!("{field} contains an invalid environment reference"))?;
+        let replacement = std::env::var(name)
+            .with_context(|| format!("{field} references unset environment variable {name}"))?;
+        result.push_str(&replacement);
+        value = after;
+    }
+    result.push_str(value);
+    Ok(result)
 }
 
 fn canonical_provider(provider: &str) -> Result<&str> {
@@ -225,7 +266,7 @@ impl ConfigFile {
             }
             ConfigCommand::Show => {
                 let mut config = self.load(false)?;
-                config.apply_env();
+                config.apply_env()?;
                 config.validate()?;
                 println!("{}", serde_json::to_string_pretty(&config)?);
             }
@@ -236,7 +277,7 @@ impl ConfigFile {
     pub fn login(&self, args: Login) -> Result<()> {
         if args.status {
             let mut config = self.load(false)?;
-            config.apply_env();
+            config.apply_env()?;
             config.validate()?;
             let source = if let Ok(key) = std::env::var(config.credential_env()) {
                 anyhow::ensure!(!key.is_empty(), "{} is empty", config.credential_env());
@@ -282,7 +323,7 @@ impl ConfigFile {
         let _lock = self.lock()?;
         let mut saved = self.load(true)?;
         let mut effective = saved.clone();
-        effective.apply_env();
+        effective.apply_env()?;
         saved.provider = args.provider.unwrap_or(effective.provider.clone());
         saved.provider = canonical_provider(&saved.provider)?.to_owned();
         let changed_provider = saved.provider != canonical_provider(&effective.provider)?;
@@ -292,7 +333,10 @@ impl ConfigFile {
         }
         saved.model = args.model.unwrap_or(effective.model);
         saved.base_url = args.base_url.unwrap_or(effective.base_url);
-        saved.validate()?;
+        let mut validation = saved.clone();
+        validation.rpc = effective.rpc;
+        validation.context_window = effective.context_window;
+        validation.validate()?;
         let mut credentials = self.credentials()?;
         credentials.credentials.insert(saved.credential_id()?, key);
         // Publish the credential first. Every newly selected connection already
@@ -311,7 +355,7 @@ impl ConfigFile {
     pub fn logout(&self) -> Result<()> {
         let _lock = self.lock()?;
         let mut config = self.load(false)?;
-        config.apply_env();
+        config.apply_env()?;
         config.validate()?;
         let mut credentials = self.credentials()?;
         credentials.credentials.remove(&config.credential_id()?);

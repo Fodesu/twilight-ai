@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -93,8 +94,20 @@ func TestProviderStreamOverConnect(t *testing.T) {
 		t.Fatal("stream did not deliver final answer")
 	}
 	if binary := os.Getenv("TWILIGHT_AGENT_TEST_CLI"); binary != "" {
+		configPath := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(configPath, []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var env []string
+		for _, entry := range os.Environ() {
+			if strings.HasPrefix(entry, "TWILIGHT_AGENT_") || strings.HasPrefix(entry, "OPENAI_API_KEY=") || strings.HasPrefix(entry, "ANTHROPIC_API_KEY=") {
+				continue
+			}
+			env = append(env, entry)
+		}
 		for _, args := range [][]string{{"run", "greet"}, {"run", "greet", "--json"}} {
-			cmd := exec.CommandContext(ctx, binary, append([]string{"--rpc", server.URL}, args...)...)
+			cmd := exec.CommandContext(ctx, binary, append([]string{"--config", configPath, "--rpc", server.URL}, args...)...)
+			cmd.Env = env
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("Rust CLI: %s %v", out, err)

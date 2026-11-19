@@ -17,7 +17,9 @@ import (
 // provider clients and are excluded from the persisted preset identity.
 func ProviderFromEnv() (*sdk.Model, error) {
 	c := config.Default()
-	c.ApplyEnv()
+	if err := c.ApplyEnv(); err != nil {
+		return nil, err
+	}
 	return ProviderFromConfig(c, os.Getenv(c.CredentialEnv()))
 }
 

@@ -126,10 +126,33 @@ working directory. `rpc` controls the client connection and `listen` controls
 the daemon socket. Set both when changing the listening port.
 
 Precedence is command-line flags, environment variables, configuration file,
-then built-in defaults. Existing `TWILIGHT_AGENT_PROVIDER`,
-`TWILIGHT_AGENT_MODEL`, `TWILIGHT_AGENT_BASE_URL`, `TWILIGHT_AGENT_RPC`, and
-`TWILIGHT_AGENT_HOME` variables override their corresponding file settings.
+then built-in defaults.
+
+| Configuration field | Environment override |
+| --- | --- |
+| `provider` | `TWILIGHT_AGENT_PROVIDER` |
+| `model` | `TWILIGHT_AGENT_MODEL` |
+| `base_url` | `TWILIGHT_AGENT_BASE_URL` |
+| `rpc` | `TWILIGHT_AGENT_RPC` |
+| `listen` | `TWILIGHT_AGENT_LISTEN` |
+| `data_dir` | `TWILIGHT_AGENT_DATA_DIR` |
+| `workspace` | `TWILIGHT_AGENT_WORKSPACE` |
+| `context_window` | `TWILIGHT_AGENT_CONTEXT_WINDOW` |
+
+`TWILIGHT_AGENT_HOME` also sets `data_dir`. `TWILIGHT_AGENT_DATA_DIR` takes
+precedence over that alias. `context_window` requires a positive integer.
 `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` override saved credentials.
+
+String settings expand `${VAR}` references after flags and environment overrides
+have been applied. For example, `"workspace": "${HOME}/Project/my-app"` and
+`"base_url": "${MODEL_API_URL}"` read the named environment variables.
+An unset variable or malformed reference produces a startup error identifying
+the field. Unset-variable errors also name the variable. Expansion performs one
+pass. The JSON `context_window` field remains a number and supports its
+environment override.
+
+`agentd` writes application and HTTP server diagnostics to stderr. Redirect
+stderr to collect server logs, for example `agentd 2>>agentd.log`.
 
 Credentials live in `credentials.json` beside the selected config file, keyed
 by provider and endpoint. Configurations in the same directory share this

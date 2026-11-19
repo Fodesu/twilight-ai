@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -144,10 +145,12 @@ func TestLoginAndConfiguration(t *testing.T) {
 	settings["workspace"] = dir
 	writeSettings()
 
-	start := func(extraEnv []string) func() {
+	start := func(extraEnv []string, flags ...string) func() {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, daemon, "--config", configPath)
+		cmd := exec.CommandContext(ctx, daemon, append([]string{"--config", configPath}, flags...)...)
 		cmd.Env = append(append([]string{}, env...), extraEnv...)
+		var stdout bytes.Buffer
+		cmd.Stdout = &stdout
 		stderr, err := cmd.StderrPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -164,6 +167,9 @@ func TestLoginAndConfiguration(t *testing.T) {
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 			if err := cmd.Wait(); err != nil {
 				t.Errorf("daemon exit: %v", err)
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("daemon wrote to stdout: %s", stdout.String())
 			}
 		}
 		t.Cleanup(stop)
@@ -215,6 +221,146 @@ func TestLoginAndConfiguration(t *testing.T) {
 		t.Errorf("authentication source mismatch, received %d requests", len(auth))
 	}
 	mu.Unlock()
+
+	// Every shared field supports environment overrides and string references.
+	savedSettings := make(map[string]any, len(settings))
+	for key, value := range settings {
+		savedSettings[key] = value
+	}
+	for _, fixture := range []struct {
+		name string
+		env  []string
+	}{
+		{"field overrides", []string{
+			"TWILIGHT_AGENT_PROVIDER=openai-completions",
+			"TWILIGHT_AGENT_MODEL=fixture-model",
+			"TWILIGHT_AGENT_BASE_URL=" + provider.URL,
+			"TWILIGHT_AGENT_RPC=http://127.0.0.1:7337",
+			"TWILIGHT_AGENT_LISTEN=127.0.0.1:0",
+			"TWILIGHT_AGENT_HOME=" + filepath.Join(dir, "legacy-unused"),
+			"TWILIGHT_AGENT_DATA_DIR=" + filepath.Join(dir, "env-data"),
+			"TWILIGHT_AGENT_WORKSPACE=" + dir,
+			"TWILIGHT_AGENT_CONTEXT_WINDOW=32768",
+		}},
+		{"string references", []string{
+			"TWILIGHT_AGENT_TEST_ROOT=" + dir,
+			"TWILIGHT_AGENT_TEST_ENDPOINT=" + provider.URL,
+			"TWILIGHT_AGENT_TEST_MODEL=fixture-model",
+			"TWILIGHT_AGENT_TEST_PROVIDER=openai-completions",
+			"TWILIGHT_AGENT_TEST_RPC=http://127.0.0.1:7337",
+			"TWILIGHT_AGENT_TEST_LISTEN=127.0.0.1:0",
+		}},
+		{"legacy data directory", []string{
+			"TWILIGHT_AGENT_HOME=" + filepath.Join(dir, "env-data"),
+		}},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			settings["provider"] = "${TWILIGHT_AGENT_TEST_PROVIDER}"
+			settings["model"] = "${TWILIGHT_AGENT_TEST_MODEL}"
+			settings["base_url"] = "${TWILIGHT_AGENT_TEST_ENDPOINT}"
+			settings["rpc"] = "${TWILIGHT_AGENT_TEST_RPC}"
+			settings["listen"] = "${TWILIGHT_AGENT_TEST_LISTEN}"
+			settings["data_dir"] = "${TWILIGHT_AGENT_TEST_ROOT}/env-data"
+			settings["workspace"] = "${TWILIGHT_AGENT_TEST_ROOT}"
+			settings["context_window"] = 32768
+			if fixture.name == "field overrides" {
+				settings["context_window"] = 1
+			}
+			if fixture.name == "legacy data directory" {
+				for key, value := range savedSettings {
+					settings[key] = value
+				}
+				settings["context_window"] = 32768
+			}
+			writeSettings()
+			out := requireRun("", fixture.env, "config", "show")
+			var effective map[string]any
+			if err := json.Unmarshal([]byte(out), &effective); err != nil {
+				t.Fatal(err)
+			}
+			for key, want := range map[string]any{
+				"provider": "openai-completions", "model": "fixture-model",
+				"base_url": provider.URL, "data_dir": filepath.Join(dir, "env-data"),
+				"workspace": dir, "listen": "127.0.0.1:0", "context_window": float64(32768),
+			} {
+				if effective[key] != want {
+					t.Errorf("effective %s = %v, want %v", key, effective[key], want)
+				}
+			}
+			requireRun("", fixture.env, "login", "--status")
+			stop := start(fixture.env)
+			requireRun("", fixture.env, "--rpc", settings["rpc"].(string), "status")
+			stop()
+			if _, err := os.Stat(filepath.Join(dir, "env-data")); err != nil {
+				t.Fatalf("daemon ignored data directory: %v", err)
+			}
+		})
+	}
+	for key, value := range savedSettings {
+		settings[key] = value
+	}
+	writeSettings()
+	// Explicit flags replace even unresolved file values and malformed env values.
+	settings["listen"] = "${TWILIGHT_AGENT_TEST_UNSET}"
+	settings["workspace"] = "${TWILIGHT_AGENT_TEST_UNSET}"
+	settings["data_dir"] = "${TWILIGHT_AGENT_TEST_UNSET}"
+	writeSettings()
+	stop := start([]string{"TWILIGHT_AGENT_CONTEXT_WINDOW=invalid"},
+		"--listen", "127.0.0.1:0", "--workspace", dir,
+		"--data-dir", filepath.Join(dir, "flag-data"), "--context-window", "32768")
+	stop()
+	for key, value := range savedSettings {
+		settings[key] = value
+	}
+	settings["rpc"] = "${TWILIGHT_AGENT_TEST_UNSET}"
+	writeSettings()
+	// The connection can fail after resolution, but the unused reference must pass.
+	if out, err := run("", nil, "--rpc", "http://127.0.0.1:1", "status"); err == nil || strings.Contains(out, "TWILIGHT_AGENT_TEST_UNSET") {
+		t.Fatalf("RPC flag did not replace unresolved file setting: %s %v", out, err)
+	}
+	for key, value := range savedSettings {
+		settings[key] = value
+	}
+	writeSettings()
+	for _, fixture := range []struct {
+		name, value string
+	}{
+		{"unset reference", "${TWILIGHT_AGENT_TEST_UNSET}"},
+		{"empty reference", "${}"},
+		{"unclosed reference", "${TWILIGHT_AGENT_TEST_UNSET"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			settings["workspace"] = fixture.value
+			writeSettings()
+			if out, err := run("", nil, "config", "show"); err == nil || !strings.Contains(out, "workspace") {
+				t.Fatalf("client reference diagnostic: %s %v", out, err)
+			}
+			cmd := exec.CommandContext(ctx, daemon, "--config", configPath)
+			cmd.Env = env
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err == nil || stdout.Len() != 0 || !strings.Contains(stderr.String(), "workspace") {
+				t.Fatalf("daemon reference diagnostic: stdout=%q stderr=%q error=%v", stdout.String(), stderr.String(), err)
+			}
+		})
+	}
+	settings["workspace"] = dir
+	writeSettings()
+	for _, value := range []string{"invalid", "0", "-1", "18446744073709551616"} {
+		t.Run("invalid environment context "+value, func(t *testing.T) {
+			extraEnv := []string{"TWILIGHT_AGENT_CONTEXT_WINDOW=" + value}
+			if out, err := run("", extraEnv, "config", "show"); err == nil || !strings.Contains(out, "TWILIGHT_AGENT_CONTEXT_WINDOW") {
+				t.Fatalf("client context diagnostic: %s %v", out, err)
+			}
+			cmd := exec.CommandContext(ctx, daemon, "--config", configPath)
+			cmd.Env = append(append([]string{}, env...), extraEnv...)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err == nil || stdout.Len() != 0 || !strings.Contains(stderr.String(), "TWILIGHT_AGENT_CONTEXT_WINDOW") {
+				t.Fatalf("daemon context diagnostic: stdout=%q stderr=%q error=%v", stdout.String(), stderr.String(), err)
+			}
+		})
+	}
 
 	// A different connection cannot use the key for the original endpoint.
 	settings["base_url"] = "http://127.0.0.1:1"
@@ -277,8 +423,10 @@ func TestLoginAndConfiguration(t *testing.T) {
 			}
 			cmd := exec.CommandContext(ctx, daemon, "--config", configPath)
 			cmd.Env = env
-			if out, err := cmd.CombinedOutput(); err == nil {
-				t.Fatalf("daemon accepted invalid config: %s", out)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err == nil || stdout.Len() != 0 || stderr.Len() == 0 {
+				t.Fatalf("daemon invalid config: stdout=%q stderr=%q error=%v", stdout.String(), stderr.String(), err)
 			}
 		})
 	}

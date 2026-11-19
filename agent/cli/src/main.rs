@@ -110,10 +110,7 @@ async fn main() -> Result<()> {
         _ => {}
     }
     let mut settings = file.load(false)?;
-    settings.apply_env();
-    if let Some(rpc) = cli.rpc {
-        settings.rpc = rpc;
-    }
+    settings.resolve(cli.rpc)?;
     settings.validate()?;
     let rpc = Rpc::new(settings.rpc)?;
     match command {
