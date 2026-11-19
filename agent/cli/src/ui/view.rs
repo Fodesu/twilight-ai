@@ -23,11 +23,9 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, session: &str) {
     let input_height =
         (app.editor.text.split('\n').count().clamp(1, 5) as u16 + 2).min(area.height);
     let approval_height = if app.approvals.is_empty() { 0 } else { 5 };
-    let progress_height = if app.provisional.is_empty() { 0 } else { 4 };
     let areas = Layout::vertical([
         Constraint::Length(if area.height > 12 { 3 } else { 1 }),
         Constraint::Min(0),
-        Constraint::Length(progress_height),
         Constraint::Length(approval_height),
         Constraint::Length(menu_height),
         Constraint::Length(input_height),
@@ -104,26 +102,6 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, session: &str) {
             content,
         );
     }
-    if let Some(text) = app.provisional.values().next() {
-        let start = text
-            .char_indices()
-            .rev()
-            .nth(400)
-            .map(|(i, _)| i)
-            .unwrap_or(0);
-        frame.render_widget(
-            Paragraph::new(&text[start..])
-                .wrap(Wrap { trim: false })
-                .style(Style::new().fg(palette.text))
-                .block(
-                    Block::default()
-                        .borders(Borders::LEFT)
-                        .border_style(Style::new().fg(palette.success))
-                        .title(" agent · streaming ".fg(palette.success)),
-                ),
-            areas[2],
-        );
-    }
     if let Some(approval) = app.approvals.first() {
         frame.render_widget(
             Paragraph::new(approval["payload"].to_string())
@@ -136,7 +114,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, session: &str) {
                         .title(" Approval required ".fg(palette.warning).bold())
                         .title_bottom(" y allow · n reject · empty input ".fg(palette.muted)),
                 ),
-            areas[3],
+            areas[2],
         );
     }
     if let Some((kind, items)) = menu
@@ -155,8 +133,8 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, session: &str) {
             .border_style(Style::new().fg(palette.border))
             .title(title.fg(palette.accent).bold())
             .title_bottom(hint.fg(palette.muted));
-        let inner = block.inner(areas[4]);
-        frame.render_widget(block, areas[4]);
+        let inner = block.inner(areas[3]);
+        frame.render_widget(block, areas[3]);
         if items.is_empty() {
             let message = if app.models_loading && kind == Menu::Models {
                 "Loading provider models…"
@@ -211,8 +189,8 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, session: &str) {
         .border_style(Style::new().fg(palette.accent))
         .style(Style::new().bg(palette.panel))
         .title(" › ".fg(palette.accent).bold());
-    let inner = block.inner(areas[5]);
-    frame.render_widget(block, areas[5]);
+    let inner = block.inner(areas[4]);
+    frame.render_widget(block, areas[4]);
     let x_scroll = column.saturating_sub(inner.width.saturating_sub(1) as usize);
     let y_scroll = row.saturating_sub(inner.height.saturating_sub(1) as usize);
     let (text, style) = if app.editor.text.is_empty() {
@@ -238,13 +216,13 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, session: &str) {
     }
     frame.render_widget(
         Paragraph::new(app.notice.as_str()).style(Style::new().fg(palette.warning)),
-        areas[6],
+        areas[5],
     );
     let footer = Layout::horizontal([
         Constraint::Min(0),
         Constraint::Length(if area.width > 75 { 53 } else { 0 }),
     ])
-    .split(areas[7]);
+    .split(areas[6]);
     let state = if app.sending {
         "sending"
     } else {

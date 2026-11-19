@@ -120,3 +120,200 @@ fn themes_render_history_selectors_and_unicode_editor_at_terminal_sizes() {
         }
     }
 }
+
+fn progress(app: &mut App, step: &str, generation: u64, sequence: u64, kind: &str, text: &str) {
+    apply(
+        app,
+        json!({
+            "type": "progress", "ownerKind": "turn", "effect": format!("effect-{step}"),
+            "stepId": step, "generation": generation, "sequence": sequence,
+            "kind": kind, "payload": text,
+        }),
+    );
+}
+
+#[test]
+fn streamed_response_keeps_its_position_through_end_and_commit() {
+    for (width, height) in [(100, 32), (40, 18)] {
+        let mut app = App::default();
+        app.transcript.tail();
+        apply(
+            &mut app,
+            json!({"type":"snapshot", "status":"running", "entries":[
+                {"kind":"input", "id":"input-1", "text":"greet"}
+            ]}),
+        );
+        let initial = render(&mut app, width, height);
+        progress(&mut app, "step-1", 1, 1, "model_text_delta", "Hello");
+        progress(&mut app, "step-1", 1, 2, "model_text_delta", " world");
+        let streamed = render(&mut app, width, height);
+        assert!(streamed.contains("Hello world"));
+        assert_eq!(
+            initial.lines().position(|row| row.contains("greet")),
+            streamed.lines().position(|row| row.contains("greet"))
+        );
+        progress(&mut app, "step-1", 1, 3, "end", "");
+        assert_eq!(render(&mut app, width, height), streamed);
+        apply(
+            &mut app,
+            json!({"type":"snapshot", "status":"running", "entries":[
+                {"kind":"assistant", "id":"step-1", "text":"Hello world"}
+            ]}),
+        );
+        assert_eq!(render(&mut app, width, height), streamed);
+        // Progress may already be queued when the durable page arrives.
+        progress(&mut app, "step-1", 1, 4, "model_text_delta", " stale");
+        assert_eq!(render(&mut app, width, height), streamed);
+        assert_eq!(streamed.matches("Hello world").count(), 1);
+    }
+}
+
+#[test]
+fn streaming_preserves_long_text_scrollback_and_interleaved_entries() {
+    let mut app = App {
+        status: "running".into(),
+        running: true,
+        ..App::default()
+    };
+    app.transcript.tail();
+    let text = format!("START\n{}\nEND", "中文🙂 long response ".repeat(1200));
+    for (index, character) in text.chars().enumerate() {
+        progress(
+            &mut app,
+            "step-long",
+            1,
+            index as u64 + 1,
+            "model_text_delta",
+            &character.to_string(),
+        );
+        if index % 500 == 0 {
+            render(&mut app, 80, 24);
+        }
+    }
+    let bottom = render(&mut app, 80, 24);
+    assert!(bottom.contains("END"));
+    app.transcript.move_by(-100_000);
+    let top = render(&mut app, 80, 24);
+    assert!(top.contains("START"));
+    // A local command can add an entry during streaming.
+    app.transcript.append("help", "local help");
+    let scroll = app.transcript.scroll;
+    apply(
+        &mut app,
+        json!({"type":"snapshot", "status":"running", "entries":[
+            {"kind":"assistant", "id":"step-long", "text":text}
+        ]}),
+    );
+    assert_eq!(render(&mut app, 80, 24), top);
+    assert_eq!(app.transcript.scroll, scroll);
+    app.transcript.tail();
+    assert!(render(&mut app, 80, 24).contains("local help"));
+    for (width, height) in [(35, 20), (120, 40)] {
+        app.transcript.move_by(-100_000);
+        assert!(render(&mut app, width, height).contains("START"));
+        app.transcript.tail();
+        assert!(render(&mut app, width, height).contains("END"));
+    }
+}
+
+#[test]
+fn streaming_retries_and_snapshot_replays_reconcile_by_step() {
+    let mut app = App {
+        status: "running".into(),
+        running: true,
+        ..App::default()
+    };
+    progress(
+        &mut app,
+        "step-1",
+        1,
+        1,
+        "model_text_delta",
+        "discarded attempt",
+    );
+    progress(&mut app, "step-1", 2, 2, "reset", "");
+    progress(
+        &mut app,
+        "step-1",
+        1,
+        99,
+        "model_text_delta",
+        "stale generation",
+    );
+    progress(&mut app, "step-1", 2, 3, "model_text_delta", "replacement");
+    progress(&mut app, "step-1", 2, 3, "model_text_delta", "replacement");
+    let before = render(&mut app, 80, 24);
+    assert!(!before.contains("discarded") && !before.contains("stale"));
+    assert_eq!(before.matches("replacement").count(), 1);
+    let snapshot = json!({"type":"snapshot", "status":"running", "entries":[
+        {"kind":"assistant", "id":"step-1", "text":"replacement"},
+        {"kind":"tool_result", "id":"tool-1", "text":"tool output"}
+    ]});
+    apply(&mut app, snapshot.clone());
+    progress(
+        &mut app,
+        "step-2",
+        1,
+        1,
+        "model_text_delta",
+        "next response",
+    );
+    let shown = render(&mut app, 80, 24);
+    apply(&mut app, snapshot);
+    assert_eq!(render(&mut app, 80, 24), shown);
+    apply(
+        &mut app,
+        json!({"type":"snapshot", "status":"idle", "entries":[
+            {"kind":"assistant", "id":"step-2", "text":"next response"}
+        ]}),
+    );
+    let final_screen = render(&mut app, 80, 24);
+    assert_eq!(final_screen.matches("next response").count(), 1);
+    assert!(
+        final_screen.find("tool output").unwrap() < final_screen.find("next response").unwrap()
+    );
+
+    app.status = "running".into();
+    app.running = true;
+    progress(
+        &mut app,
+        "failed-step",
+        1,
+        1,
+        "model_text_delta",
+        "unfinished",
+    );
+    apply(
+        &mut app,
+        json!({"type":"snapshot", "status":"idle", "entries":[]}),
+    );
+    progress(&mut app, "failed-step", 1, 2, "model_text_delta", "late");
+    assert_eq!(render(&mut app, 80, 24), final_screen);
+
+    apply(
+        &mut app,
+        json!({"type":"snapshot", "status":"running", "entries":[]}),
+    );
+    progress(
+        &mut app,
+        "error-step",
+        1,
+        1,
+        "model_text_delta",
+        "failed output",
+    );
+    apply(
+        &mut app,
+        json!({"type":"snapshot", "status":"idle", "error":"provider failed", "entries":[]}),
+    );
+    let error_screen = render(&mut app, 80, 24);
+    progress(
+        &mut app,
+        "error-step",
+        1,
+        2,
+        "model_text_delta",
+        "late failed output",
+    );
+    assert_eq!(render(&mut app, 80, 24), error_screen);
+}

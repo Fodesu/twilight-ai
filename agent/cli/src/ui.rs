@@ -73,8 +73,8 @@ struct App {
     history_index: usize,
     draft: String,
     status: String,
+    running: bool,
     approvals: Vec<Value>,
-    provisional: HashMap<String, String>,
     progress_sequences: HashMap<String, (u64, u64)>,
     dirty: bool,
     offset: usize,
@@ -235,11 +235,11 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
                                 app.seen.clear();
                                 app.offset = 0;
                                 app.approvals.clear();
-                                app.provisional.clear();
                                 app.history.clear();
                                 app.history_index = 0;
                                 app.draft.clear();
                                 app.sending = false;
+                                app.running = false;
                                 app.progress_sequences.clear();
                                 app.models_loaded = false;
                                 app.models_loading = false;
@@ -410,7 +410,12 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
 fn apply(app: &mut App, value: Value) {
     if value["type"] == "progress" {
         let key = value["effect"].as_str().unwrap_or_default().to_owned();
-        if value["ownerKind"] != "turn" {
+        let step = value["stepId"].as_str().unwrap_or_default();
+        if value["ownerKind"] != "turn"
+            || step.is_empty()
+            || !app.running
+            || app.seen.contains(&format!("assistant/{step}"))
+        {
             return;
         }
         let stamp = (
@@ -430,18 +435,14 @@ fn apply(app: &mut App, value: Value) {
         app.progress_sequences.insert(key.clone(), stamp);
         match value["kind"].as_str().unwrap_or_default() {
             "model_text_delta" => {
-                let text = app.provisional.entry(key).or_default();
-                text.push_str(value["payload"].as_str().unwrap_or_default());
-                if text.len() > 4096 {
-                    let mut start = text.len() - 4096;
-                    while !text.is_char_boundary(start) {
-                        start += 1;
-                    }
-                    text.drain(..start);
-                }
+                app.transcript.stream_delta(
+                    step,
+                    &format!("{key}/{}", stamp.0),
+                    value["payload"].as_str().unwrap_or_default(),
+                );
             }
-            "reset" | "end" => {
-                app.provisional.remove(&key);
+            "reset" => {
+                app.transcript.reset_stream(step);
             }
             _ => {}
         }
@@ -471,7 +472,9 @@ fn apply(app: &mut App, value: Value) {
             app.history.push(text.to_owned());
             app.history_index = app.history.len();
         }
-        if !text.is_empty() {
+        if kind == "assistant" {
+            app.transcript.commit_stream(id, text);
+        } else if !text.is_empty() {
             app.transcript.append(role, text);
         }
         for call in entry["calls"].as_array().into_iter().flatten() {
@@ -497,11 +500,12 @@ fn apply(app: &mut App, value: Value) {
         }
     }
     app.status = value["status"].as_str().unwrap_or("idle").to_owned();
+    app.running = value["status"] == "running";
     if let Some(error) = value["error"].as_str().filter(|error| !error.is_empty()) {
         app.status = error.to_owned();
     }
-    if app.status == "idle" {
-        app.provisional.clear();
+    if value["status"] == "idle" && value["hasMore"] != true {
+        app.transcript.discard_streams();
     }
 }
 

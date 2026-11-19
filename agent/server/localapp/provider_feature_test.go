@@ -69,15 +69,24 @@ func TestProviderStreamOverConnect(t *testing.T) {
 	}
 	defer stream.Close()
 	sawProgress, sawFinal := false, false
+	var progressStep string
 	for stream.Receive() {
 		value := stream.Msg().AsMap()
 		if value["type"] == "progress" && value["kind"] == "model_text_delta" {
 			sawProgress = true
+			step, _ := value["stepId"].(string)
+			if step == "" || (progressStep != "" && progressStep != step) {
+				t.Fatalf("stream changed assistant step: %q -> %q", progressStep, step)
+			}
+			progressStep = step
 		}
 		entries, _ := value["entries"].([]any)
 		for _, entry := range entries {
 			if entry.(map[string]any)["text"] == "Hello 世界" {
 				sawFinal = true
+				if entry.(map[string]any)["id"] != progressStep {
+					t.Fatalf("committed assistant does not match stream step: %v", entry)
+				}
 			}
 		}
 		if value["type"] == "snapshot" && value["status"] == "idle" {

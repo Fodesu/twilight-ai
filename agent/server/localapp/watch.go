@@ -8,6 +8,7 @@ import (
 	"github.com/felinics/twilight/agentcore/ledger"
 	coreruntime "github.com/felinics/twilight/agentcore/runtime"
 	"github.com/felinics/twilight/agentcore/session"
+	"github.com/felinics/twilight/agentcore/turn"
 	"github.com/felinics/twilight/agentcore/turn/effect"
 )
 
@@ -23,6 +24,7 @@ func (a *App) WatchSession(ctx context.Context, req map[string]any, send func(ma
 	defer cancel()
 	offset := intField(req, "offset", 0)
 	frames := make(chan effect.ProgressFrame, 128)
+	steps := make(map[effect.AssignmentKey]turn.StepID)
 	refresh := make(chan struct{}, 1)
 	subscribed := make(map[effect.AssignmentKey]context.CancelFunc)
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -79,6 +81,7 @@ func (a *App) WatchSession(ctx context.Context, req map[string]any, send func(ma
 				if !active[key] {
 					stop()
 					delete(subscribed, key)
+					delete(steps, key)
 				}
 			}
 			for _, key := range work.Executions {
@@ -111,11 +114,35 @@ func (a *App) WatchSession(ctx context.Context, req map[string]any, send func(ma
 		case <-a.ctx.Done():
 			return a.ctx.Err()
 		case frame := <-frames:
+			// A committed assistant entry is identified by its model StepID.
+			stepID, known := steps[frame.Key]
+			if !known {
+				execution, _, found, err := a.executions.Load(ctx, frame.Key)
+				if err != nil {
+					return err
+				}
+				if !found {
+					continue
+				}
+				stepID = execution.Assignment.StepID
+				if subscribed[frame.Key] != nil {
+					steps[frame.Key] = stepID
+				}
+			}
 			payload := any(nil)
 			if len(frame.Payload) > 0 {
 				_ = json.Unmarshal(frame.Payload, &payload)
 			}
-			if err := send(map[string]any{"type": "progress", "effect": string(frame.Key.Effect), "ownerKind": string(frame.Key.OwnerKind), "kind": string(frame.Kind), "sequence": frame.Sequence, "generation": frame.Generation, "payload": payload}); err != nil {
+			if err := send(map[string]any{
+				"type":       "progress",
+				"effect":     string(frame.Key.Effect),
+				"stepId":     string(stepID),
+				"ownerKind":  string(frame.Key.OwnerKind),
+				"kind":       string(frame.Kind),
+				"sequence":   frame.Sequence,
+				"generation": frame.Generation,
+				"payload":    payload,
+			}); err != nil {
 				return err
 			}
 		case <-ticker.C:
