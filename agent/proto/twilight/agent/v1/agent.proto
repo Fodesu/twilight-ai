@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package twilight.agent.v1;
+
+option go_package = "github.com/felinics/twilight/agent/gen/twilight/agent/v1;agentv1";
+
+import "google/protobuf/struct.proto";
+
+// AgentService is the local application boundary. Requests and responses are
+// Struct values so Go and Rust clients can evolve optional UI fields without
+// coupling the durable Agent Core event schema to presentation concerns.
+service AgentService {
+  rpc GetStatus(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc ListSessions(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc CreateSession(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc GetTranscript(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc SendMessage(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc WatchSession(google.protobuf.Struct) returns (stream google.protobuf.Struct);
+  rpc CancelTurn(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc RespondToTool(google.protobuf.Struct) returns (google.protobuf.Struct);
+}

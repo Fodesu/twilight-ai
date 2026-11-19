@@ -3,6 +3,7 @@ module github.com/felinics/twilight
 go 1.25.7
 
 require (
+	connectrpc.com/connect v1.18.1
 	github.com/aws/aws-sdk-go-v2 v1.41.5
 	github.com/aws/aws-sdk-go-v2/config v1.32.14
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.14
@@ -10,6 +11,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/gowebpki/jcs v1.0.1
+	google.golang.org/protobuf v1.34.2
 )
 
 require (
