@@ -38,7 +38,6 @@ struct App {
     settings: Value,
     search: RefCell<commands::Search>,
     models: Vec<Value>,
-    models_loaded: bool,
     models_loading: bool,
     menu_state: ListState,
     menu_dismissed: bool,
@@ -87,7 +86,7 @@ impl App {
         } else if !self.transcript.follow {
             "Scrollback · CtrlEnd follow · / commands"
         } else {
-            "/ commands · Alt↵ newline · CtrlQ quit"
+            "/ commands · Ctrl+O tools · Alt↵ newline · CtrlQ quit"
         };
         let title = if !self.title.is_empty() {
             self.title.as_str()
@@ -266,7 +265,7 @@ pub async fn run(
                     result,
                     draft,
                 } => {
-                    if source != session {
+                    if source != session && method != "ListModels" {
                         continue;
                     }
                     if method == "SendMessage" {
@@ -295,8 +294,6 @@ pub async fn run(
                                 app.title_requested = false;
                                 app.warnings = Warnings::default();
                                 app.notice.clear();
-                                app.models_loaded = false;
-                                app.models_loading = false;
                                 stream = watch(rpc.clone(), session.clone(), tx.clone());
                             }
                             if method == "ListModels" {
@@ -410,8 +407,10 @@ pub async fn run(
             app.menu_state = ListState::default().with_selected(Some(0));
             app.menu_dismissed = false;
         }
-        if app.editor.text.starts_with("/model") && !app.models_loaded {
-            app.models_loaded = true;
+        if app.editor.text.starts_with("/model")
+            && !old_text.starts_with("/model")
+            && !app.models_loading
+        {
             app.models_loading = true;
             action(&rpc, &session, "ListModels", json!({}), &tx, None);
         }
@@ -505,36 +504,35 @@ fn apply(app: &mut App, value: Value) {
         }
         if kind == "assistant" {
             app.transcript.commit_stream(id, text);
+        } else if kind == "tool_result" {
+            app.transcript.tool_result(
+                entry["callId"].as_str().unwrap_or(id),
+                entry["status"].as_str().unwrap_or("unknown"),
+                text,
+            );
         } else if !text.is_empty() {
             app.transcript.append(role, text);
         }
         for call in entry["calls"].as_array().into_iter().flatten() {
-            app.transcript.append(
-                "tool call",
-                &format!(
-                    "{} {}",
-                    call["Name"].as_str().unwrap_or("tool"),
-                    call["Input"]
-                ),
+            app.transcript.tool_call(
+                call["CallID"].as_str().unwrap_or_default(),
+                call["Name"].as_str().unwrap_or("tool"),
+                call["Input"].clone(),
             );
         }
     }
     app.offset = value["nextOffset"].as_u64().unwrap_or(0) as usize;
     app.approvals = value["responses"].as_array().cloned().unwrap_or_default();
     for approval in &app.approvals {
-        let id = approval["id"].as_str().unwrap_or_default();
-        if app.seen.insert(format!("approval/{id}")) {
-            app.transcript.append(
-                "approval",
-                &serde_json::to_string_pretty(approval).unwrap_or_default(),
-            );
-        }
+        app.transcript
+            .tool_approval(approval["callId"].as_str().unwrap_or_default());
     }
     app.status = value["status"].as_str().unwrap_or("idle").to_owned();
     app.running = value["status"] == "running";
     app.warn("turn", value["error"].as_str().unwrap_or_default());
-    if value["status"] == "idle" && value["hasMore"] != true {
+    if matches!(value["status"].as_str(), Some("idle" | "error")) && value["hasMore"] != true {
         app.transcript.discard_streams();
+        app.transcript.finish_tools();
     }
 }
 
@@ -625,11 +623,11 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
                 "Enter send · Alt+Enter newline · Ctrl+P/N input history\n",
                 "PgUp/PgDn or mouse wheel scroll · Ctrl+End follow\n",
                 "Esc/Ctrl+C cancel turn · Ctrl+Q quit · y/n approve/reject\n",
-                "Approval details are available in scrollback.\n",
+                "Ctrl+O reveals tool arguments, edits and retained output.\n",
                 "/new · /sessions · /resume SESSION_ID · /cancel · /help · /quit\n",
                 "/model · /effort · /theme open searchable selectors\n",
                 "/title generates a title · /title TEXT renames the session\n",
-                "F2 view warnings · Esc close warnings\n",
+                "F2 view warnings · Esc close warnings · Ctrl+O expand/collapse tools\n",
                 "↑↓ navigate suggestions · Tab complete · Enter select · Esc dismiss\n",
                 "Prefix a message with /steer to deliver it to the active turn."
             ),

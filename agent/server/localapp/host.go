@@ -31,10 +31,12 @@ import (
 // Options binds process dependencies. A nil Model keeps durable session APIs
 // available while provider configuration is being installed.
 type Options struct {
-	Workspace     string
-	Model         local.ModelInvoker
-	ModelID       string
-	ContextWindow int
+	Workspace string
+	Model     local.ModelInvoker
+	// ProviderCacheID scopes discovery by endpoint and authentication identity.
+	ProviderCacheID string
+	ModelID         string
+	ContextWindow   int
 }
 
 type activation struct {
@@ -101,6 +103,18 @@ func (a *App) configure(dataDir string, options Options) error {
 		a.providerModel = model
 		a.defaultModel = model.ID
 		a.providerName = model.Provider.Name()
+		a.models.store = storage.ModelCatalogs{Records: a.settings.Records}
+		a.models.identity = options.ProviderCacheID
+		if a.models.identity == "" {
+			a.models.identity = options.ModelID
+		}
+		cached, cacheErr := a.models.store.Get(a.ctx, a.models.identity)
+		if cacheErr != nil {
+			slog.Warn("load model catalog cache", "error", cacheErr)
+		} else {
+			a.models.catalog = cached
+			a.models.nextTry = cached.FetchedAt.Add(modelCatalogTTL)
+		}
 	}
 	a.backend, err = local.NewLocalExecutor(modelCatalog{fallback: catalog, base: modelRef, model: a.providerModel}, catalog, a.progress, true)
 	if err != nil {

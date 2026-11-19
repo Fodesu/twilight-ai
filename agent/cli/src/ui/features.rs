@@ -758,3 +758,75 @@ fn streaming_retries_and_snapshot_replays_reconcile_by_step() {
     );
     assert_eq!(render(&mut app, 80, 24), error_screen);
 }
+
+#[tokio::test]
+async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output() {
+    for theme in Theme::ALL {
+        let mut app = App {
+            theme,
+            ..App::default()
+        };
+        let first = json!({"type":"snapshot", "status":"running", "entries":[
+            {"kind":"input", "id":"input", "text":"Inspect and validate"},
+            {"kind":"assistant", "id":"a", "text":"Inspecting files", "calls":[
+                {"CallID":"r", "Name":"read_file", "Input":{"path":"src/main.rs"}},
+                {"CallID":"s", "Name":"search_text", "Input":{"pattern":"fn main", "path":"src"}}
+            ]}
+        ]});
+        apply(&mut app, first.clone());
+        let pending = render(&mut app, 100, 40);
+        assert_eq!(pending.matches("Exploring").count(), 1);
+        assert!(pending.contains("Read src/main.rs") && pending.contains("Search fn main in src"));
+        let complete = json!({"type":"snapshot", "status":"running", "entries":[
+            {"kind":"tool_result", "id":"s", "callId":"s", "status":"success", "text":r#"{"output":"SEARCH_SECRET","exitCode":0}"#},
+            {"kind":"tool_result", "id":"r", "callId":"r", "status":"success", "text":r#"{"text":"1\tREAD_SECRET"}"#},
+            {"kind":"assistant", "id":"b", "text":"Validating", "calls":[{"CallID":"cmd", "Name":"shell", "Input":{"command":"cargo check"}}]}
+        ], "responses":[{"id":"approval", "callId":"cmd", "payload":{"command":"cargo check"}}]});
+        apply(&mut app, complete.clone());
+        let approved = render(&mut app, 100, 40);
+        assert!(approved.contains("awaiting approval"));
+        assert!(!approved.contains("SEARCH_SECRET") && !approved.contains("READ_SECRET"));
+        assert!(!approved.contains("CallID") && !approved.contains("tool call"));
+        let done = json!({"type":"snapshot", "status":"idle", "entries":[
+            {"kind":"tool_result", "id":"cmd", "callId":"cmd", "status":"success", "text":r#"{"exitCode":2,"output":"one\ntwo\nthree\nfour\n\u001b[31mFIVE\u001b[0m"}"#},
+            {"kind":"assistant", "id":"final", "text":"Validation failed"}
+        ]});
+        apply(&mut app, done.clone());
+        let compact = render(&mut app, 100, 40);
+        assert_eq!(compact.matches("• Explored").count(), 1);
+        assert_eq!(compact.matches("cargo check").count(), 1);
+        assert!(compact.contains("exit 2") && compact.contains("+2 lines"));
+        assert!(compact.contains("FIVE") && !compact.lines().any(|line| line.trim() == "one"));
+        assert!(compact.find("cargo check").unwrap() < compact.find("Validation failed").unwrap());
+        apply(&mut app, first);
+        apply(&mut app, complete);
+        apply(&mut app, done);
+        let rpc = Rpc::new("http://127.0.0.1:1".into()).unwrap();
+        let (tx, _rx) = mpsc::channel(8);
+        input::handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            &rpc,
+            "session",
+            &tx,
+        );
+        let expanded = render(&mut app, 100, 40);
+        assert!(
+            expanded.contains("SEARCH_SECRET")
+                && expanded.contains("1    READ_SECRET")
+                && expanded.contains("FIVE")
+        );
+        assert!(!expanded.contains("[31m"));
+        input::handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            &rpc,
+            "session",
+            &tx,
+        );
+        assert_eq!(render(&mut app, 100, 40), compact);
+        for (width, height) in [(40, 12), (8, 5), (1, 1)] {
+            render(&mut app, width, height);
+        }
+    }
+}

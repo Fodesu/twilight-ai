@@ -1,8 +1,11 @@
 use crate::theme::Palette;
 use ratatui::widgets::{Paragraph, Wrap};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+mod tool;
 mod view;
+use serde_json::Value;
+use tool::{Activity, Call, State};
 
 #[derive(Default)]
 enum EntryKind {
@@ -10,6 +13,10 @@ enum EntryKind {
     #[default]
     Assistant,
     Detail,
+    Tool {
+        failed: bool,
+        compact: bool,
+    },
 }
 
 impl EntryKind {
@@ -28,6 +35,7 @@ struct Entry {
     lines: Vec<String>,
     ends: Vec<usize>,
     attempt: String,
+    tool: Option<Activity>,
 }
 
 impl Entry {
@@ -77,10 +85,14 @@ impl Entry {
         let width = self.kind.content_width(width);
         let mut rows = self.ends.last().copied().unwrap_or(0);
         for line in &self.lines[self.ends.len()..] {
-            rows += Paragraph::new(line.as_str())
-                .wrap(Wrap { trim: false })
-                .line_count(width)
-                .max(1);
+            rows += if matches!(self.kind, EntryKind::Tool { compact: true, .. }) {
+                1
+            } else {
+                Paragraph::new(line.as_str())
+                    .wrap(Wrap { trim: false })
+                    .line_count(width)
+                    .max(1)
+            };
             self.ends.push(rows);
         }
         if self.lines.is_empty() {
@@ -98,6 +110,9 @@ pub struct Transcript {
     ends: Vec<usize>,
     width: u16,
     streaming: HashMap<String, usize>,
+    tools: HashMap<String, usize>,
+    tools_expanded: bool,
+    pending_tools: HashSet<String>,
     pub scroll: usize,
     pub follow: bool,
 }
@@ -109,6 +124,152 @@ impl Transcript {
 
     pub fn append(&mut self, role: &str, text: &str) {
         self.entries.push(Entry::new(role, text));
+    }
+
+    pub fn tool_call(&mut self, id: &str, name: &str, input: Value) {
+        if id.is_empty() || self.tools.contains_key(id) {
+            return;
+        }
+        let call = Call::new(id, name, input);
+        let last = self.entries.len().checked_sub(1);
+        let group = last.filter(|index| {
+            self.entries[*index].tool.as_ref().is_some_and(|activity| {
+                activity.exploration()
+                    && call.exploration()
+                    && activity.calls.len() < 12
+                    && !activity.failed()
+            })
+        });
+        let index = group.unwrap_or_else(|| {
+            let index = self.entries.len();
+            self.entries.push(Entry {
+                tool: Some(Activity {
+                    expanded: self.tools_expanded,
+                    ..Activity::default()
+                }),
+                ..Entry::default()
+            });
+            index
+        });
+        self.entries[index].tool.as_mut().unwrap().calls.push(call);
+        self.tools.insert(id.into(), index);
+        self.pending_tools.insert(id.into());
+        self.rebuild_tool(index);
+    }
+
+    pub fn tool_result(&mut self, id: &str, status: &str, text: &str) {
+        if !self.tools.contains_key(id) {
+            self.tool_call(id, "Tool", Value::Null);
+        }
+        if let Some(&index) = self.tools.get(id) {
+            let call = self.entries[index]
+                .tool
+                .as_mut()
+                .unwrap()
+                .calls
+                .iter_mut()
+                .find(|call| call.id == id)
+                .unwrap();
+            call.complete(status, text);
+            self.pending_tools.remove(id);
+            self.rebuild_tool(index);
+        }
+    }
+
+    pub fn tool_approval(&mut self, id: &str) {
+        if let Some(&index) = self.tools.get(id) {
+            let call = self.entries[index]
+                .tool
+                .as_mut()
+                .unwrap()
+                .calls
+                .iter_mut()
+                .find(|call| call.id == id)
+                .unwrap();
+            if call.state == State::Pending {
+                call.state = State::Approval;
+                self.rebuild_tool(index);
+            }
+        }
+    }
+
+    pub fn approval_summary(&self, id: &str) -> String {
+        self.tools
+            .get(id)
+            .and_then(|index| self.entries[*index].tool.as_ref())
+            .and_then(|activity| activity.calls.iter().find(|call| call.id == id))
+            .map(Call::summary)
+            .unwrap_or_else(|| "Tool execution requires your approval".into())
+    }
+
+    pub fn finish_tools(&mut self) {
+        let pending = std::mem::take(&mut self.pending_tools);
+        let mut changed = HashSet::new();
+        for id in pending {
+            let index = self.tools[&id];
+            let activity = self.entries[index].tool.as_mut().unwrap();
+            let call = activity
+                .calls
+                .iter_mut()
+                .find(|call| call.id == id)
+                .unwrap();
+            call.state = State::Stopped;
+            changed.insert(index);
+        }
+        for index in changed {
+            self.rebuild_tool(index);
+        }
+    }
+
+    pub fn toggle_tools(&mut self) {
+        let following = self.follow;
+        self.measure(self.width.max(1));
+        let index = self.ends.partition_point(|end| *end <= self.scroll);
+        let offset = self
+            .scroll
+            .saturating_sub(index.checked_sub(1).map(|i| self.ends[i]).unwrap_or(0));
+        // Rebuild all disclosures in one pass, then restore the top visible entry.
+        self.follow = true;
+        self.tools_expanded = !self.tools_expanded;
+        let indexes = self.tools.values().copied().collect::<HashSet<_>>();
+        for index in indexes {
+            self.entries[index].tool.as_mut().unwrap().expanded = self.tools_expanded;
+            self.rebuild_tool(index);
+        }
+        self.follow = following;
+        if !following {
+            self.measure(self.width);
+            let offset = self
+                .entries
+                .get_mut(index)
+                .map(|entry| offset.min(entry.measure(self.width).saturating_sub(1)))
+                .unwrap_or(0);
+            self.scroll = index.checked_sub(1).map(|i| self.ends[i]).unwrap_or(0) + offset;
+        }
+    }
+
+    fn rebuild_tool(&mut self, index: usize) {
+        let old_rows = if !self.follow && self.width > 0 {
+            self.measure(self.width);
+            (self.ends[index] <= self.scroll).then(|| self.entries[index].measure(self.width))
+        } else {
+            None
+        };
+        let activity = self.entries[index].tool.take().unwrap();
+        let mut entry = Entry::new("agent", &activity.render());
+        entry.kind = EntryKind::Tool {
+            failed: activity.failed(),
+            compact: !activity.expanded,
+        };
+        entry.tool = Some(activity);
+        if let Some(old_rows) = old_rows {
+            self.scroll = self
+                .scroll
+                .saturating_sub(old_rows)
+                .saturating_add(entry.measure(self.width));
+        }
+        self.entries[index] = entry;
+        self.ends.truncate(index);
     }
 
     pub fn stream_delta(&mut self, id: &str, attempt: &str, delta: &str) {
@@ -228,7 +389,18 @@ mod features {
                     "you",
                     &format!("START\n{}\nEND", "中文 👩‍💻 long input ".repeat(20)),
                 );
-                transcript.append("tool call", "read_file src/main.rs");
+                transcript.tool_call(
+                    "read",
+                    "read_file",
+                    serde_json::json!({"path":"src/main.rs"}),
+                );
+                transcript.tool_result("read", "success", r#"{"text":"line one\n第二行"}"#);
+                transcript.tool_call(
+                    "shell",
+                    "shell",
+                    serde_json::json!({"command":"printf '中文👩‍💻é'"}),
+                );
+                transcript.tool_result("shell", "success", &serde_json::json!({"exitCode":1,"output":"long 中文 line ".repeat(80)+"\nlast"}).to_string());
                 transcript.stream_delta("step", "attempt", "Response e\u{301}\n\ncontinues here");
                 transcript.append("you", "Second input\n\nwith blank lines");
                 transcript.append("agent", "Final response");
@@ -260,6 +432,49 @@ mod features {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn tool_disclosure_and_late_results_preserve_scrolled_history() {
+        for theme in crate::theme::Theme::ALL {
+            for width in [80, 24, 8] {
+                let palette = theme.palette();
+                let area = Rect::new(0, 0, width, 7);
+                let mut transcript = Transcript::default();
+                transcript.tool_call("run", "shell", serde_json::json!({"command":"check"}));
+                transcript.append("agent", "ANCHOR\nThis response stays visible\n中文 é 👩‍💻");
+                transcript.append("agent", &"Later history\n".repeat(30));
+                transcript.measure(width);
+                transcript.scroll = transcript.ends[0];
+                let capture = |transcript: &mut Transcript| {
+                    let mut buffer = Buffer::empty(area);
+                    buffer.set_style(area, palette.base());
+                    transcript
+                        .viewport(width, area.height, palette)
+                        .render(area, &mut buffer);
+                    buffer
+                };
+                let original = capture(&mut transcript);
+                transcript.tool_result(
+                    "run",
+                    "success",
+                    &serde_json::json!({"exitCode":0, "output":"Retained output\n".repeat(60)})
+                        .to_string(),
+                );
+                assert_eq!(capture(&mut transcript), original);
+                transcript.toggle_tools();
+                assert_eq!(capture(&mut transcript), original);
+                transcript.toggle_tools();
+                assert_eq!(capture(&mut transcript), original);
+                transcript.toggle_tools();
+                transcript.scroll = 40;
+                transcript.follow = false;
+                capture(&mut transcript);
+                transcript.toggle_tools();
+                transcript.measure(width);
+                assert!(transcript.scroll < transcript.ends[0]);
             }
         }
     }

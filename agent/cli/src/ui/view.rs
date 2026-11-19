@@ -46,16 +46,19 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     }
     if let Some(approval) = app.approvals.first() {
         frame.render_widget(
-            Paragraph::new(approval["payload"].to_string())
-                .wrap(Wrap { trim: false })
-                .style(Style::new().fg(palette.text).bg(palette.panel))
-                .block(
-                    Block::bordered()
-                        .border_type(BorderType::Rounded)
-                        .border_style(Style::new().fg(palette.warning))
-                        .title(" Approval required ".fg(palette.warning).bold())
-                        .title_bottom(" y allow · n reject · empty input ".fg(palette.muted)),
-                ),
+            Paragraph::new(
+                app.transcript
+                    .approval_summary(approval["callId"].as_str().unwrap_or_default()),
+            )
+            .wrap(Wrap { trim: false })
+            .style(Style::new().fg(palette.text).bg(palette.panel))
+            .block(
+                Block::bordered()
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::new().fg(palette.warning))
+                    .title(" Approval required ".fg(palette.warning).bold())
+                    .title_bottom(" y allow · n reject · empty input ".fg(palette.muted)),
+            ),
             regions.approval,
         );
     }

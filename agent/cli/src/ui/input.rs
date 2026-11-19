@@ -22,6 +22,7 @@ pub(super) fn handle_key(
     } else if !menu_key(app, key, rpc, session, tx) {
         match key.code {
             KeyCode::Char('q') if control => app.quit = true,
+            KeyCode::Char('o') if control => app.transcript.toggle_tools(),
             KeyCode::Char('c') if control => {
                 action(rpc, session, "CancelTurn", json!({}), tx, None)
             }

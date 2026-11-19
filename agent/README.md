@@ -232,6 +232,7 @@ all requested tools during that invocation.
 | `/effort` | Choose model reasoning intensity |
 | `/title` / `/title TEXT` | Generate a session title / rename the session |
 | F2 | Open or close warning details |
+| Ctrl+O | Expand or collapse tool details and retained output |
 | Up/Down, PgUp/PgDn, mouse wheel in warning details | Scroll warnings |
 | Esc in warning details | Close the warning panel |
 | `/new`, `/sessions`, `/resume SESSION_ID` | Create, list, resume sessions |
@@ -284,14 +285,28 @@ in `~/.config/twilight/theme`, or `$XDG_CONFIG_HOME/twilight/theme` when set.
 `TWILIGHT_AGENT_UI_CONFIG` overrides the preference directory.
 
 `/model MODEL_ID` also accepts model IDs entered directly. Discovery uses the
-daemon's configured provider connection. Model and reasoning selections are
+daemon's configured provider connection. Discovery uses an in-memory and durable
+cache under `data_dir/records/model-catalogs`. Catalogs are partitioned by
+provider, endpoint, and a credential fingerprint. The default TTL is one hour.
+Expired catalogs are returned immediately while one shared background fetch
+refreshes them. Failed discovery retains existing data and backs off for one
+minute. Cold discovery has a 15-second timeout. Session changes retain the
+client's model list, and reopening the selector consults the daemon cache.
+Model and reasoning selections are
 stored per session, survive daemon restarts, and apply to the next turn.
 Changing models resets reasoning to its provider default. `/effort` offers
 `default`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`.
 The provider determines which levels each model supports. `/effort default`
 restores provider defaults.
 
-Approval details are retained in scrollback. Scrolling up holds the viewport
+Tool calls and results share a stable call identity and update the same history
+entry. Adjacent reads, listings, and searches form exploration groups. Commands
+show their exit status and a three-line output tail. Edits show added and removed
+text. Ctrl+O expands tool details and retained output. ANSI control sequences in
+tool output are stripped before rendering. Approval prompts show the action and
+target, with edit details available through Ctrl+O.
+
+Scrolling up holds the viewport
 while new output arrives. Prefix row counts and binary search select visible
 lines. Appending measures new lines, and resizing rebuilds wrapping. Bounded
 channels, limited update batches, and a bounded provisional text tail keep token

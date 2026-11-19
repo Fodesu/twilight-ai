@@ -127,6 +127,11 @@ func TestCodingWorkflowOverConnect(t *testing.T) {
 			if entries[len(entries)-1].(map[string]any)["text"] != "Completed inspection" {
 				t.Fatalf("transcript: %v", entries)
 			}
+			call := entries[1].(map[string]any)["calls"].([]any)[0].(map[string]any)
+			result := entries[2].(map[string]any)
+			if call["CallID"] == "" || result["callId"] != call["CallID"] {
+				t.Fatalf("tool result lost call identity: %v", entries)
+			}
 			if len(entries) != 4 {
 				t.Fatalf("idempotent input produced %d entries", len(entries))
 			}

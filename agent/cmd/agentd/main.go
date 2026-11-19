@@ -68,6 +68,7 @@ func main() {
 	options := localapp.Options{Workspace: c.Workspace, ContextWindow: c.ContextWindow}
 	if model != nil {
 		options.Model = model
+		options.ProviderCacheID = localapp.ProviderCacheIdentity(c, key)
 		options.ModelID = c.Provider + "/" + c.BaseURL + "/" + model.ID
 	}
 	listener, err := net.Listen("tcp", c.Listen)

@@ -67,6 +67,7 @@ type App struct {
 	settings       storage.Settings
 	titles         storage.Titles
 	workspace      string
+	models         modelDiscovery
 	providerModel  *sdk.Model
 	defaultModel   string
 	providerName   string
@@ -265,6 +266,7 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 			}
 			entry["text"] = body.Text()
 			entry["status"] = string(value.Status)
+			entry["callId"] = string(value.CallID)
 		case chatlog.EntrySummary:
 			value, ok := surface.Summaries.Get(chatlog.SummaryID(ref.ID))
 			if ok {

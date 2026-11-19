@@ -58,6 +58,42 @@ impl Viewport {
                 if index == 0 && matches!(entry.kind, EntryKind::Detail) {
                     line = line.fg(palette.role(text)).bold();
                 }
+                if let EntryKind::Tool { failed, compact } = entry.kind {
+                    let color = if index == 0 {
+                        if failed {
+                            palette.warning
+                        } else {
+                            palette.accent
+                        }
+                    } else if text.starts_with("    + ") {
+                        palette.success
+                    } else if text.starts_with("    - ") {
+                        palette.warning
+                    } else {
+                        palette.muted
+                    };
+                    if compact {
+                        let mut clipped = String::new();
+                        let mut used = 0;
+                        let span = ratatui::text::Span::raw(text);
+                        for grapheme in span.styled_graphemes(Style::default()) {
+                            let columns = ratatui::text::Span::raw(grapheme.symbol).width();
+                            if used + columns > width.saturating_sub(1) as usize {
+                                break;
+                            }
+                            clipped.push_str(grapheme.symbol);
+                            used += columns;
+                        }
+                        if Line::raw(text).width() > width as usize {
+                            clipped.push('…');
+                            line = Line::raw(clipped);
+                        }
+                    }
+                    line = line.fg(color);
+                    if index == 0 {
+                        line = line.bold();
+                    }
+                }
                 lines.push(line);
             }
             let input = matches!(entry.kind, EntryKind::Input);
@@ -67,6 +103,10 @@ impl Viewport {
                 palette.base()
             };
             let content_width = entry.kind.content_width(width);
+            let mut paragraph = Paragraph::new(Text::from(lines)).style(style);
+            if !matches!(entry.kind, EntryKind::Tool { compact: true, .. }) {
+                paragraph = paragraph.wrap(Wrap { trim: false });
+            }
             visible.push(VisibleEntry {
                 panel: Rect::new(
                     0,
@@ -81,10 +121,7 @@ impl Viewport {
                     body_end.saturating_sub(body_start) as u16,
                 ),
                 input,
-                paragraph: Paragraph::new(Text::from(lines))
-                    .style(style)
-                    .wrap(Wrap { trim: false })
-                    .scroll((body_start.saturating_sub(first_row) as u16, 0)),
+                paragraph: paragraph.scroll((body_start.saturating_sub(first_row) as u16, 0)),
             });
             before = panel_end + 1;
             if before >= end_row {

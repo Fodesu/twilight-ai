@@ -2,6 +2,9 @@ package localapp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 
 	"github.com/felinics/twilight/agent/config"
@@ -76,4 +79,12 @@ func bindModel(invoker local.ModelInvoker) local.ModelInvoker {
 		return boundStreamingModel{bound, stream}
 	}
 	return bound
+}
+
+// ProviderCacheIdentity partitions discovery by endpoint and credential without
+// persisting either value. Changing the selected model retains the same cache.
+func ProviderCacheIdentity(c config.Config, apiKey string) string {
+	raw, _ := json.Marshal([]string{c.Provider, c.BaseURL, apiKey})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }

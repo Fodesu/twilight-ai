@@ -86,25 +86,7 @@ func (a *App) ListModels(ctx context.Context, _ map[string]any) (map[string]any,
 	if a.providerModel == nil {
 		return map[string]any{"models": []any{}, "warning": "Configure a provider model on agentd to select models."}, nil
 	}
-	models, err := a.providerModel.Provider.ListModels(ctx)
-	items := []any{map[string]any{"id": a.defaultModel, "name": a.defaultModel}}
-	seen := map[string]bool{a.defaultModel: true}
-	for _, m := range models {
-		if seen[m.ID] || m.ID == "" {
-			continue
-		}
-		seen[m.ID] = true
-		name := m.DisplayName
-		if name == "" {
-			name = m.ID
-		}
-		items = append(items, map[string]any{"id": m.ID, "name": name, "description": m.Description})
-	}
-	warning := ""
-	if err != nil {
-		warning = "Model discovery failed. Enter a model ID supported by your provider."
-	}
-	return map[string]any{"models": items, "provider": a.providerName, "warning": warning}, nil
+	return a.listProviderModels(ctx)
 }
 func (a *App) SetSessionSettings(ctx context.Context, req map[string]any) (map[string]any, error) {
 	if a.providerModel == nil {
