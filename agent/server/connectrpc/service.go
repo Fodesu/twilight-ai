@@ -17,20 +17,26 @@ const serviceName = "twilight.agent.v1.AgentService"
 // Methods is the application implementation behind the declared Connect
 // procedure paths. A nil method is reported as unimplemented by Connect.
 type Methods struct {
-	WatchSession  func(context.Context, map[string]any, func(map[string]any) error) error
-	GetStatus     func(context.Context, map[string]any) (map[string]any, error)
-	ListSessions  func(context.Context, map[string]any) (map[string]any, error)
-	CreateSession func(context.Context, map[string]any) (map[string]any, error)
-	GetTranscript func(context.Context, map[string]any) (map[string]any, error)
-	SendMessage   func(context.Context, map[string]any) (map[string]any, error)
-	CancelTurn    func(context.Context, map[string]any) (map[string]any, error)
-	RespondToTool func(context.Context, map[string]any) (map[string]any, error)
+	ListModels         func(context.Context, map[string]any) (map[string]any, error)
+	GetSessionSettings func(context.Context, map[string]any) (map[string]any, error)
+	SetSessionSettings func(context.Context, map[string]any) (map[string]any, error)
+	WatchSession       func(context.Context, map[string]any, func(map[string]any) error) error
+	GetStatus          func(context.Context, map[string]any) (map[string]any, error)
+	ListSessions       func(context.Context, map[string]any) (map[string]any, error)
+	CreateSession      func(context.Context, map[string]any) (map[string]any, error)
+	GetTranscript      func(context.Context, map[string]any) (map[string]any, error)
+	SendMessage        func(context.Context, map[string]any) (map[string]any, error)
+	CancelTurn         func(context.Context, map[string]any) (map[string]any, error)
+	RespondToTool      func(context.Context, map[string]any) (map[string]any, error)
 }
 
 // NewHandler registers the AgentService Connect procedures on a private mux.
 func NewHandler(methods Methods) http.Handler {
 	mux := http.NewServeMux()
 	register(mux, "GetStatus", methods.GetStatus)
+	register(mux, "ListModels", methods.ListModels)
+	register(mux, "GetSessionSettings", methods.GetSessionSettings)
+	register(mux, "SetSessionSettings", methods.SetSessionSettings)
 	register(mux, "ListSessions", methods.ListSessions)
 	register(mux, "CreateSession", methods.CreateSession)
 	register(mux, "GetTranscript", methods.GetTranscript)

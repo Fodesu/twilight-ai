@@ -1,4 +1,6 @@
+mod commands;
 mod rpc;
+mod theme;
 mod transcript;
 mod ui;
 

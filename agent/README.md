@@ -114,9 +114,30 @@ all requested tools during that invocation.
 | `y` / `n` with an empty editor | Approve / reject the first pending tool |
 | Esc, Ctrl+C | Cancel active work and withdraw queued inputs |
 | Ctrl+Q | Exit |
+| `/` followed by text | Preview and filter slash commands |
+| Up/Down with a selector open | Navigate matching choices |
+| Tab / Enter / Esc with a selector open | Complete / select / dismiss |
+| `/theme` | Preview and choose a color theme |
+| `/model` | Discover, search, and choose a provider model |
+| `/effort` | Choose model reasoning intensity |
 | `/new`, `/sessions`, `/resume SESSION_ID` | Create, list, resume sessions |
 | `/steer MESSAGE` | Deliver input to the active turn |
 | `/cancel`, `/help`, `/quit`, `/exit` | Session and interface commands |
+
+`/theme` previews the highlighted theme across the interface. Enter applies and
+saves it. Esc restores the current theme. Available themes are `twilight`
+(default), `catppuccin`, `tokyo-night`, `gruvbox`, `paper`, and `terminal`.
+`TWILIGHT_AGENT_THEME` overrides the saved startup preference. Preferences live
+in the OS user configuration directory under `twilight/agent-ui/theme`.
+`TWILIGHT_AGENT_UI_CONFIG` overrides the preference directory.
+
+`/model MODEL_ID` also accepts model IDs entered directly. Discovery uses the
+daemon's configured provider connection. Model and reasoning selections are
+stored per session, survive daemon restarts, and apply to the next turn.
+Changing models resets reasoning to its provider default. `/effort` offers
+`default`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`.
+The provider determines which levels each model supports. `/effort default`
+restores provider defaults.
 
 Approval details are retained in scrollback. Scrolling up holds the viewport
 while new output arrives. Prefix row counts and binary search select visible
@@ -181,7 +202,10 @@ TWILIGHT_AGENT_TEST_CLI="$PWD/agent/cli/target/release/twilight-agent" \
 Feature tests cover RPC-to-provider streaming, tool execution and approval,
 rejection, concurrent inputs, input deduplication, cancellation, durable restart,
 process-kill recovery, context compaction, workspace boundaries, and output
-paging. Durable adapters also run Core's storage contract suites.
+paging, model selection, reasoning settings, and session-setting persistence.
+Ratatui feature checks exercise slash selectors, live theme previews, Unicode
+editing, and rendering at multiple terminal sizes. Durable adapters also run
+Core's storage contract suites.
 
 The Rust release test loads 300,000 transcript lines and reports initial layout,
 1,000 viewport-render timings, and p50/p95. It renders an 80×24 Ratatui buffer.
@@ -191,5 +215,5 @@ iteration.
 
 Further iterations include tokenizer-backed budgeting, nested workspace
 instructions, dynamic discovery for larger tool catalogs and MCP, Markdown and
-diff rendering, external-editor integration, model switching, daemon startup
+diff rendering, external-editor integration, daemon startup
 management, and directory-list pagination.

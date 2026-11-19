@@ -1,0 +1,172 @@
+use crate::theme::Theme;
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Menu {
+    Commands,
+    Models,
+    Effort,
+    Themes,
+}
+
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+    pub detail: String,
+    pub current: bool,
+}
+pub struct Command {
+    pub name: &'static str,
+    pub hint: &'static str,
+    pub arguments: bool,
+}
+pub const COMMANDS: &[Command] = &[
+    Command {
+        name: "model",
+        hint: "Choose a provider model",
+        arguments: true,
+    },
+    Command {
+        name: "effort",
+        hint: "Set reasoning effort for the next turn",
+        arguments: true,
+    },
+    Command {
+        name: "theme",
+        hint: "Preview and switch color themes",
+        arguments: true,
+    },
+    Command {
+        name: "new",
+        hint: "Start a conversation",
+        arguments: false,
+    },
+    Command {
+        name: "sessions",
+        hint: "List saved conversations",
+        arguments: false,
+    },
+    Command {
+        name: "resume",
+        hint: "Resume a session by ID",
+        arguments: true,
+    },
+    Command {
+        name: "steer",
+        hint: "Send guidance to the active turn",
+        arguments: true,
+    },
+    Command {
+        name: "cancel",
+        hint: "Cancel active work and queued input",
+        arguments: false,
+    },
+    Command {
+        name: "help",
+        hint: "Show keyboard shortcuts",
+        arguments: false,
+    },
+    Command {
+        name: "quit",
+        hint: "Exit the terminal client",
+        arguments: false,
+    },
+];
+
+pub fn choices(
+    text: &str,
+    models: &[Value],
+    settings: &Value,
+    theme: Theme,
+) -> Option<(Menu, Vec<Choice>)> {
+    if text.contains('\n') {
+        return None;
+    }
+    let command = text.strip_prefix('/')?;
+    let Some((name, query)) = command.split_once(' ') else {
+        return Some((
+            Menu::Commands,
+            COMMANDS
+                .iter()
+                .filter(|c| c.name.starts_with(command))
+                .map(|c| Choice {
+                    value: c.name.into(),
+                    label: format!("/{}", c.name),
+                    detail: c.hint.into(),
+                    current: false,
+                })
+                .collect(),
+        ));
+    };
+    let argument = query.trim();
+    let query = argument.to_lowercase();
+    let (menu, mut items) = match name {
+        "theme" => (
+            Menu::Themes,
+            Theme::ALL
+                .into_iter()
+                .map(|t| Choice {
+                    value: t.name().into(),
+                    label: t.name().into(),
+                    detail: t.description().into(),
+                    current: t == theme,
+                })
+                .collect::<Vec<_>>(),
+        ),
+        "model" => (
+            Menu::Models,
+            models
+                .iter()
+                .map(|m| {
+                    let id = m["id"].as_str().unwrap_or_default();
+                    Choice {
+                        value: id.into(),
+                        label: id.into(),
+                        detail: m["name"].as_str().unwrap_or_default().into(),
+                        current: settings["model"] == id,
+                    }
+                })
+                .collect(),
+        ),
+        "effort" => (
+            Menu::Effort,
+            [
+                ("default", "Use the provider's default reasoning settings"),
+                ("none", "Disable reasoning when supported by the model"),
+                ("minimal", "Minimal reasoning"),
+                ("low", "Lower reasoning effort"),
+                ("medium", "Balanced reasoning effort"),
+                ("high", "Higher reasoning effort"),
+                ("xhigh", "Extra-high reasoning effort"),
+                ("max", "Maximum reasoning effort"),
+            ]
+            .into_iter()
+            .map(|(level, detail)| Choice {
+                value: level.into(),
+                label: level.into(),
+                detail: detail.into(),
+                current: settings["effort"].as_str().unwrap_or_default()
+                    == if level == "default" { "" } else { level },
+            })
+            .collect(),
+        ),
+        _ => return None,
+    };
+    items.retain(|item| {
+        format!("{} {}", item.label, item.detail)
+            .to_lowercase()
+            .contains(&query)
+    });
+    if menu == Menu::Models
+        && !query.is_empty()
+        && !models.iter().any(|m| m["id"].as_str() == Some(argument))
+    {
+        items.push(Choice {
+            value: argument.into(),
+            label: argument.into(),
+            detail: "Use this model ID".into(),
+            current: false,
+        });
+    }
+    Some((menu, items))
+}

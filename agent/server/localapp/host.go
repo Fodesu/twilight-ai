@@ -24,6 +24,7 @@ import (
 	"github.com/felinics/twilight/agentcore/testutil/sdkconv"
 	"github.com/felinics/twilight/agentcore/turn"
 	"github.com/felinics/twilight/agentcore/turn/effect"
+	"github.com/felinics/twilight/sdk"
 	"github.com/google/uuid"
 )
 
@@ -48,6 +49,7 @@ type activation struct {
 }
 
 func (a *App) configure(dataDir string, options Options) error {
+	a.settings = storage.Settings{Records: storage.Records{Root: filepath.Join(dataDir, "records")}}
 	if options.Model == nil {
 		return nil
 	}
@@ -87,7 +89,13 @@ func (a *App) configure(dataDir string, options Options) error {
 		return err
 	}
 	a.progress = executor.NewProgressHub(512)
-	a.backend, err = local.NewLocalExecutor(catalog, catalog, a.progress, true)
+	a.defaultModel = options.ModelID
+	if model, ok := options.Model.(*sdk.Model); ok {
+		a.providerModel = model
+		a.defaultModel = model.ID
+		a.providerName = model.Provider.Name()
+	}
+	a.backend, err = local.NewLocalExecutor(modelCatalog{fallback: catalog, base: modelRef, model: a.providerModel}, catalog, a.progress, true)
 	if err != nil {
 		return err
 	}
@@ -146,7 +154,11 @@ func (a *App) activate(ctx context.Context, sid session.SessionID) (*activation,
 	}
 	actor := &activation{handle: handle, writer: w, wake: make(chan struct{}, 1)}
 	if a.execution != nil {
-		actor.runtime, err = coreruntime.New(coreruntime.Config{Writer: w, Driver: a.execution.Driver, Turns: a.kernel.Turns, Chatlog: a.kernel.Chatlog, Preset: a.preset})
+		var selection storage.SessionSettings
+		selection, err = a.settings.Get(ctx, sid)
+		if err == nil {
+			actor.runtime, err = a.runtimeFor(actor, selection)
+		}
 		if err != nil {
 			w.Close(context.Background())
 			handle.Close(context.Background())
@@ -195,10 +207,11 @@ func (a *App) drive(actor *activation) {
 				continue
 			}
 		}
+		actor.mu.Lock()
 		if actor.runtime == nil {
+			actor.mu.Unlock()
 			continue
 		}
-		actor.mu.Lock()
 		// A bounded time slice yields the writer to input, cancellation and approvals.
 		for steps := 0; steps < 4; steps++ {
 			result, err := actor.runtime.Step(a.ctx)

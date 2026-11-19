@@ -1,6 +1,8 @@
+use crate::theme::Palette;
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Text};
 use ratatui::widgets::{Paragraph, Wrap};
+use std::collections::HashMap;
 
 // Prefix row counts support binary-search viewport lookup. Append updates
 // only new lines, while a resize invalidates wrapping for the new width.
@@ -9,21 +11,19 @@ pub struct Transcript {
     lines: Vec<Line<'static>>,
     ends: Vec<usize>,
     width: u16,
+    roles: HashMap<usize, String>,
     pub scroll: usize,
     pub follow: bool,
 }
 
 impl Transcript {
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
     pub fn append(&mut self, role: &str, text: &str) {
-        self.lines.push(
-            Line::raw(role.to_owned()).style(ratatui::style::Style::new().bold().fg(
-                if role == "you" {
-                    ratatui::style::Color::Cyan
-                } else {
-                    ratatui::style::Color::Green
-                },
-            )),
-        );
+        self.roles.insert(self.lines.len(), role.to_owned());
+        self.lines.push(Line::raw(role.to_owned()));
         for line in text.split('\n') {
             // Keep each virtual item within Paragraph's u16 local scroll.
             let mut start = 0;
@@ -54,7 +54,7 @@ impl Transcript {
         }
     }
 
-    pub fn viewport(&mut self, width: u16, height: u16) -> Paragraph<'static> {
+    pub fn viewport(&mut self, width: u16, height: u16, palette: Palette) -> Paragraph<'static> {
         self.measure(width);
         let max_scroll = self
             .ends
@@ -76,7 +76,19 @@ impl Transcript {
             .unwrap_or(0);
         let end_row = self.scroll.saturating_add(height as usize);
         let end = (self.ends.partition_point(|end| *end < end_row) + 1).min(self.lines.len());
-        Paragraph::new(Text::from(self.lines[start..end].to_vec()))
+        let lines = self.lines[start..end]
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let mut line = line.clone();
+                if let Some(role) = self.roles.get(&(start + i)) {
+                    line = line.fg(palette.role(role)).bold();
+                }
+                line
+            })
+            .collect::<Vec<_>>();
+        Paragraph::new(Text::from(lines))
+            .style(palette.base())
             .wrap(Wrap { trim: false })
             .scroll(((self.scroll - before) as u16, 0))
     }
@@ -104,7 +116,8 @@ mod features {
         }
         transcript.tail();
         let started = Instant::now();
-        let _ = transcript.viewport(80, 24);
+        let palette = crate::theme::Theme::default().palette();
+        let _ = transcript.viewport(80, 24, palette);
         assert!(transcript.scroll > 65_535);
         let preparation = started.elapsed();
         let started = Instant::now();
@@ -114,7 +127,9 @@ mod features {
         for _ in 0..1000 {
             let frame_started = Instant::now();
             transcript.move_by(-1);
-            transcript.viewport(80, 24).render(area, &mut buffer);
+            transcript
+                .viewport(80, 24, palette)
+                .render(area, &mut buffer);
             timings.push(frame_started.elapsed());
         }
         timings.sort();
@@ -125,10 +140,10 @@ mod features {
             timings[950]
         );
         let old_rows = transcript.ends.last().copied().unwrap();
-        let _ = transcript.viewport(8, 24);
+        let _ = transcript.viewport(8, 24, palette);
         assert!(transcript.ends.last().copied().unwrap() > old_rows);
         transcript.append("you", "next message");
-        let _ = transcript.viewport(8, 24);
+        let _ = transcript.viewport(8, 24, palette);
         assert_eq!(transcript.ends.len(), transcript.lines.len());
     }
 }

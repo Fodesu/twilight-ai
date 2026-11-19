@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -25,6 +26,7 @@ import (
 	"github.com/felinics/twilight/agentcore/turn"
 	"github.com/felinics/twilight/agentcore/turn/schema"
 	"github.com/felinics/twilight/agentcore/turn/sessionstore"
+	"github.com/felinics/twilight/sdk"
 	"github.com/google/uuid"
 )
 
@@ -43,25 +45,30 @@ type transcriptIndex struct {
 // App owns the process-local composition of durable Session state and the
 // module registry. Session writes remain fenced by Agent Core's lease handle.
 type App struct {
-	indexes    sync.Map
-	store      *filestore.Store
-	kernel     *sessionkernel.Kernel
-	started    time.Time
-	ctx        context.Context
-	cancel     context.CancelFunc
-	mu         sync.Mutex
-	active     map[session.SessionID]*activation
-	wg         sync.WaitGroup
-	closeOnce  sync.Once
-	closeErr   error
-	executions storage.Executions
-	owner      string
-	tools      *workspaceTools
-	worker     *executor.Worker
-	backend    *local.LocalExecutor
-	progress   *executor.ProgressHub
-	execution  *coreruntime.Execution
-	preset     preset.PresetRef
+	indexes         sync.Map
+	store           *filestore.Store
+	kernel          *sessionkernel.Kernel
+	started         time.Time
+	ctx             context.Context
+	cancel          context.CancelFunc
+	mu              sync.Mutex
+	active          map[session.SessionID]*activation
+	wg              sync.WaitGroup
+	closeOnce       sync.Once
+	closeErr        error
+	executions      storage.Executions
+	owner           string
+	tools           *workspaceTools
+	worker          *executor.Worker
+	backend         *local.LocalExecutor
+	progress        *executor.ProgressHub
+	execution       *coreruntime.Execution
+	preset          preset.PresetRef
+	settings        storage.Settings
+	providerModel   *sdk.Model
+	defaultModel    string
+	providerName    string
+	settingsVersion atomic.Uint64
 }
 
 func Open(dataDir string) (*App, error) { return OpenWithOptions(dataDir, Options{}) }
@@ -304,7 +311,11 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 		status = "error"
 	}
 	// Normalize typed core values to transport JSON values.
-	out := map[string]any{"sessionId": string(sid), "entries": entries, "nextOffset": end, "hasMore": end < len(ordered), "status": status, "responses": work.Responses, "error": lastError, "revision": work.Revision}
+	settings, err := a.GetSessionSettings(ctx, map[string]any{"sessionId": string(sid)})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"sessionId": string(sid), "entries": entries, "nextOffset": end, "hasMore": end < len(ordered), "status": status, "responses": work.Responses, "error": lastError, "revision": work.Revision, "settings": settings}
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return nil, err
@@ -316,7 +327,8 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 
 func (a *App) Methods() connectrpc.Methods {
 	return connectrpc.Methods{GetStatus: a.GetStatus, ListSessions: a.ListSessions, CreateSession: a.CreateSession,
-		GetTranscript: a.GetTranscript, SendMessage: a.SendMessage, CancelTurn: a.CancelTurn, RespondToTool: a.RespondToTool, WatchSession: a.WatchSession}
+		GetTranscript: a.GetTranscript, SendMessage: a.SendMessage, CancelTurn: a.CancelTurn, RespondToTool: a.RespondToTool, WatchSession: a.WatchSession,
+		ListModels: a.ListModels, GetSessionSettings: a.GetSessionSettings, SetSessionSettings: a.SetSessionSettings}
 }
 
 func stringField(values map[string]any, name string) string {

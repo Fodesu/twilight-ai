@@ -1,22 +1,23 @@
+use crate::{
+    commands::{self, Menu},
+    theme::Theme,
+};
 use crate::{input_id, rpc::Rpc, transcript::Transcript};
 use anyhow::{Context, Result};
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute,
 };
-use ratatui::{
-    DefaultTerminal, Frame,
-    layout::{Constraint, Layout},
-    style::{Color, Style},
-    text::Line,
-    widgets::{Block, Borders, Paragraph, Wrap},
-};
+use ratatui::{DefaultTerminal, widgets::ListState};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
 use tokio::sync::mpsc;
+#[cfg(test)]
+mod features;
+mod view;
 
 #[derive(Default)]
 struct Editor {
@@ -55,7 +56,16 @@ impl Editor {
     }
 }
 
+#[derive(Default)]
 struct App {
+    theme: Theme,
+    settings: Value,
+    models: Vec<Value>,
+    models_loaded: bool,
+    models_loading: bool,
+    menu_state: ListState,
+    menu_dismissed: bool,
+    notice: String,
     transcript: Transcript,
     seen: HashSet<String>,
     editor: Editor,
@@ -70,6 +80,27 @@ struct App {
     offset: usize,
     sending: bool,
     quit: bool,
+}
+impl App {
+    fn menu(&self) -> Option<(Menu, Vec<commands::Choice>)> {
+        if self.menu_dismissed {
+            return None;
+        }
+        commands::choices(&self.editor.text, &self.models, &self.settings, self.theme)
+    }
+    fn visible_theme(&self) -> Theme {
+        if let Some((Menu::Themes, items)) = self.menu()
+            && let Some(item) = items.get(
+                self.menu_state
+                    .selected()
+                    .unwrap_or(0)
+                    .min(items.len().saturating_sub(1)),
+            )
+        {
+            return Theme::parse(&item.value).unwrap_or(self.theme);
+        }
+        self.theme
+    }
 }
 enum Update {
     Stream {
@@ -141,27 +172,21 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
             .to_owned(),
     };
     let (tx, mut rx) = mpsc::channel(128);
-    let mut stream = watch(rpc.clone(), session.clone(), tx.clone());
     let mut app = App {
-        transcript: Transcript::default(),
-        seen: HashSet::new(),
-        editor: Editor::default(),
-        history: vec![],
-        history_index: 0,
-        draft: String::new(),
+        theme: Theme::load(),
+        settings: rpc
+            .call("GetSessionSettings", json!({"sessionId":session}))
+            .await?,
+        menu_state: ListState::default().with_selected(Some(0)),
         status: if status["providerConfigured"] == true {
             "Connecting…".into()
         } else {
             "Set TWILIGHT_AGENT_MODEL on agentd to enable model execution".into()
         },
-        approvals: vec![],
-        provisional: HashMap::new(),
-        progress_sequences: HashMap::new(),
         dirty: true,
-        offset: 0,
-        sending: false,
-        quit: false,
+        ..App::default()
     };
+    let mut stream = watch(rpc.clone(), session.clone(), tx.clone());
     app.transcript.tail();
     execute!(
         std::io::stdout(),
@@ -215,7 +240,20 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
                                 app.draft.clear();
                                 app.sending = false;
                                 app.progress_sequences.clear();
+                                app.models_loaded = false;
+                                app.models_loading = false;
                                 stream = watch(rpc.clone(), session.clone(), tx.clone());
+                            }
+                            if method == "ListModels" {
+                                app.models_loading = false;
+                                app.models =
+                                    value["models"].as_array().cloned().unwrap_or_default();
+                                app.notice =
+                                    value["warning"].as_str().unwrap_or_default().to_owned();
+                            }
+                            if method == "SetSessionSettings" {
+                                app.settings = value.clone();
+                                app.notice = "Model settings saved · apply to the next turn".into();
                             }
                             if method == "ListSessions" {
                                 for item in value["sessions"].as_array().into_iter().flatten() {
@@ -225,10 +263,15 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
                                     );
                                 }
                             }
-                            app.status = value["status"].as_str().unwrap_or("accepted").to_owned();
+                            if let Some(status) = value["status"].as_str() {
+                                app.status = status.to_owned();
+                            }
                         }
                         Err(error) => {
-                            app.status = error;
+                            if method == "ListModels" {
+                                app.models_loading = false;
+                            }
+                            app.notice = error;
                             if let Some(draft) = draft
                                 && app.editor.text.is_empty()
                             {
@@ -241,12 +284,13 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
             app.dirty = true;
         }
         if app.dirty {
-            terminal.draw(|frame| draw(frame, &mut app, &session))?;
+            terminal.draw(|frame| view::draw(frame, &mut app, &session))?;
             app.dirty = false;
         }
         if !event::poll(Duration::from_millis(16))? {
             continue;
         }
+        let old_text = app.editor.text.clone();
         match event::read()? {
             Event::Resize(_, _) => app.dirty = true,
             Event::Paste(text) => {
@@ -266,80 +310,91 @@ pub async fn run(terminal: &mut DefaultTerminal, rpc: Rpc, session: Option<Strin
             {
                 let control = key.modifiers.contains(KeyModifiers::CONTROL);
                 let alt = key.modifiers.contains(KeyModifiers::ALT);
-                match key.code {
-                    KeyCode::Char('q') if control => app.quit = true,
-                    KeyCode::Char('c') if control => {
-                        action(&rpc, &session, "CancelTurn", json!({}), &tx, None)
-                    }
-                    KeyCode::Esc => action(&rpc, &session, "CancelTurn", json!({}), &tx, None),
-                    KeyCode::Char('p') if control => {
-                        if app.history_index == app.history.len() {
-                            app.draft = app.editor.text.clone();
+                if !menu_key(&mut app, key, &rpc, &session, &tx) {
+                    match key.code {
+                        KeyCode::Char('q') if control => app.quit = true,
+                        KeyCode::Char('c') if control => {
+                            action(&rpc, &session, "CancelTurn", json!({}), &tx, None)
                         }
-                        app.history_index = app.history_index.saturating_sub(1);
-                        if let Some(text) = app.history.get(app.history_index) {
-                            app.editor.replace(text.clone());
+                        KeyCode::Esc => action(&rpc, &session, "CancelTurn", json!({}), &tx, None),
+                        KeyCode::Char('p') if control => {
+                            if app.history_index == app.history.len() {
+                                app.draft = app.editor.text.clone();
+                            }
+                            app.history_index = app.history_index.saturating_sub(1);
+                            if let Some(text) = app.history.get(app.history_index) {
+                                app.editor.replace(text.clone());
+                            }
                         }
+                        KeyCode::Char('n') if control => {
+                            app.history_index = (app.history_index + 1).min(app.history.len());
+                            app.editor.replace(
+                                app.history
+                                    .get(app.history_index)
+                                    .cloned()
+                                    .unwrap_or_else(|| app.draft.clone()),
+                            );
+                        }
+                        KeyCode::Char('y' | 'n')
+                            if !app.approvals.is_empty() && app.editor.text.is_empty() =>
+                        {
+                            let approval = &app.approvals[0];
+                            action(
+                                &rpc,
+                                &session,
+                                "RespondToTool",
+                                json!({"responseId":approval["id"],"approved":key.code==KeyCode::Char('y')}),
+                                &tx,
+                                None,
+                            );
+                        }
+                        KeyCode::PageUp => app.transcript.move_by(-20),
+                        KeyCode::PageDown => app.transcript.move_by(20),
+                        KeyCode::Up => app.transcript.move_by(-1),
+                        KeyCode::Down => app.transcript.move_by(1),
+                        KeyCode::End if control => app.transcript.tail(),
+                        KeyCode::Home if control => {
+                            app.transcript.follow = false;
+                            app.transcript.scroll = 0;
+                        }
+                        KeyCode::Left => app.editor.left(),
+                        KeyCode::Right => app.editor.right(),
+                        KeyCode::Home => {
+                            app.editor.cursor = app.editor.text[..app.editor.cursor]
+                                .rfind('\n')
+                                .map(|i| i + 1)
+                                .unwrap_or(0)
+                        }
+                        KeyCode::End => {
+                            app.editor.cursor = app.editor.text[app.editor.cursor..]
+                                .find('\n')
+                                .map(|i| app.editor.cursor + i)
+                                .unwrap_or(app.editor.text.len())
+                        }
+                        KeyCode::Backspace => app.editor.backspace(),
+                        KeyCode::Delete => app.editor.delete(),
+                        KeyCode::Enter if alt || key.modifiers.contains(KeyModifiers::SHIFT) => {
+                            app.editor.insert("\n")
+                        }
+                        KeyCode::Enter if !app.sending => submit(&mut app, &rpc, &session, &tx),
+                        KeyCode::Char(character) if !control && !alt => {
+                            app.editor.insert(&character.to_string())
+                        }
+                        _ => {}
                     }
-                    KeyCode::Char('n') if control => {
-                        app.history_index = (app.history_index + 1).min(app.history.len());
-                        app.editor.replace(
-                            app.history
-                                .get(app.history_index)
-                                .cloned()
-                                .unwrap_or_else(|| app.draft.clone()),
-                        );
-                    }
-                    KeyCode::Char('y' | 'n')
-                        if !app.approvals.is_empty() && app.editor.text.is_empty() =>
-                    {
-                        let approval = &app.approvals[0];
-                        action(
-                            &rpc,
-                            &session,
-                            "RespondToTool",
-                            json!({"responseId":approval["id"],"approved":key.code==KeyCode::Char('y')}),
-                            &tx,
-                            None,
-                        );
-                    }
-                    KeyCode::PageUp => app.transcript.move_by(-20),
-                    KeyCode::PageDown => app.transcript.move_by(20),
-                    KeyCode::Up => app.transcript.move_by(-1),
-                    KeyCode::Down => app.transcript.move_by(1),
-                    KeyCode::End if control => app.transcript.tail(),
-                    KeyCode::Home if control => {
-                        app.transcript.follow = false;
-                        app.transcript.scroll = 0;
-                    }
-                    KeyCode::Left => app.editor.left(),
-                    KeyCode::Right => app.editor.right(),
-                    KeyCode::Home => {
-                        app.editor.cursor = app.editor.text[..app.editor.cursor]
-                            .rfind('\n')
-                            .map(|i| i + 1)
-                            .unwrap_or(0)
-                    }
-                    KeyCode::End => {
-                        app.editor.cursor = app.editor.text[app.editor.cursor..]
-                            .find('\n')
-                            .map(|i| app.editor.cursor + i)
-                            .unwrap_or(app.editor.text.len())
-                    }
-                    KeyCode::Backspace => app.editor.backspace(),
-                    KeyCode::Delete => app.editor.delete(),
-                    KeyCode::Enter if alt || key.modifiers.contains(KeyModifiers::SHIFT) => {
-                        app.editor.insert("\n")
-                    }
-                    KeyCode::Enter if !app.sending => submit(&mut app, &rpc, &session, &tx),
-                    KeyCode::Char(character) if !control && !alt => {
-                        app.editor.insert(&character.to_string())
-                    }
-                    _ => {}
                 }
                 app.dirty = true;
             }
             _ => {}
+        }
+        if app.editor.text != old_text {
+            app.menu_state = ListState::default().with_selected(Some(0));
+            app.menu_dismissed = false;
+        }
+        if app.editor.text.starts_with("/model") && !app.models_loaded {
+            app.models_loaded = true;
+            app.models_loading = true;
+            action(&rpc, &session, "ListModels", json!({}), &tx, None);
         }
     }
     stream.abort();
@@ -393,6 +448,9 @@ fn apply(app: &mut App, value: Value) {
     }
     if value["type"] != "snapshot" {
         return;
+    }
+    if value["settings"].is_object() {
+        app.settings = value["settings"].clone();
     }
     for entry in value["entries"].as_array().into_iter().flatten() {
         let id = entry["id"].as_str().unwrap_or_default();
@@ -451,6 +509,47 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
     if text.is_empty() {
         return;
     }
+    let (command, argument) = text.split_once(' ').unwrap_or((&text, ""));
+    match command {
+        "/theme" | "/model" | "/effort" if argument.trim().is_empty() => {
+            app.editor.replace(format!("{command} "));
+            app.menu_dismissed = false;
+            return;
+        }
+        "/theme" => {
+            if let Some(theme) = Theme::parse(argument.trim()) {
+                app.theme = theme;
+                app.notice = match theme.save() {
+                    Ok(()) => format!("Theme saved · {}", theme.name()),
+                    Err(error) => format!("Theme applied · could not save preference · {error}"),
+                };
+                app.editor = Editor::default();
+            } else {
+                app.notice = "Choose a theme from /theme".into();
+            }
+            return;
+        }
+        "/model" | "/effort" => {
+            let body = if command == "/model" {
+                json!({"model":argument.trim()})
+            } else {
+                let effort = argument.trim();
+                json!({"effort":if effort=="default" {""} else {effort}})
+            };
+            action(
+                rpc,
+                session,
+                "SetSessionSettings",
+                body,
+                tx,
+                Some(text.clone()),
+            );
+            app.editor = Editor::default();
+            app.notice = "Saving model settings…".into();
+            return;
+        }
+        _ => {}
+    }
     match text.as_str() {
         "/quit" | "/exit" => app.quit = true,
         "/cancel" => action(rpc, session, "CancelTurn", json!({}), tx, None),
@@ -471,6 +570,8 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
                 "Esc/Ctrl+C cancel turn · Ctrl+Q quit · y/n approve/reject\n",
                 "Approval details are available in scrollback.\n",
                 "/new · /sessions · /resume SESSION_ID · /cancel · /help · /quit\n",
+                "/model · /effort · /theme open searchable selectors\n",
+                "↑↓ navigate suggestions · Tab complete · Enter select · Esc dismiss\n",
                 "Prefix a message with /steer to deliver it to the active turn."
             ),
         ),
@@ -487,6 +588,10 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
             );
         }
         _ => {
+            if text.starts_with('/') && !text.starts_with("/steer ") {
+                app.notice = format!("Unknown command · {command}. Type / to browse commands.");
+                return;
+            }
             let (placement, message) = match text.strip_prefix("/steer ") {
                 Some(message) => ("steer", message),
                 None => ("next", text.as_str()),
@@ -508,76 +613,66 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
     app.editor = Editor::default();
 }
 
-fn draw(frame: &mut Frame, app: &mut App, session: &str) {
-    let input_height = app.editor.text.lines().count().clamp(1, 5) as u16 + 2;
-    let approval_height = if app.approvals.is_empty() { 0 } else { 6 };
-    let progress_height = if app.provisional.is_empty() { 0 } else { 4 };
-    let areas = Layout::vertical([
-        Constraint::Min(1),
-        Constraint::Length(progress_height),
-        Constraint::Length(approval_height),
-        Constraint::Length(input_height),
-        Constraint::Length(1),
-    ])
-    .split(frame.area());
-    let block = Block::default()
-        .title(format!("Twilight · {session}"))
-        .borders(Borders::ALL);
-    let inner = block.inner(areas[0]);
-    frame.render_widget(block, areas[0]);
-    frame.render_widget(app.transcript.viewport(inner.width, inner.height), inner);
-    if progress_height > 0 {
-        let text = app
-            .provisional
-            .values()
-            .next()
-            .map(String::as_str)
-            .unwrap_or_default();
-        let start = text
-            .char_indices()
-            .rev()
-            .nth(400)
-            .map(|(i, _)| i)
-            .unwrap_or(0);
-        frame.render_widget(
-            Paragraph::new(&text[start..])
-                .wrap(Wrap { trim: false })
-                .style(Style::new().fg(Color::Green)),
-            areas[1],
-        );
+fn menu_key(
+    app: &mut App,
+    key: KeyEvent,
+    rpc: &Rpc,
+    session: &str,
+    tx: &mpsc::Sender<Update>,
+) -> bool {
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT)
+    {
+        return false;
     }
-    if let Some(approval) = app.approvals.first() {
-        frame.render_widget(
-            Paragraph::new(format!(
-                "{}\n{}",
-                approval["id"].as_str().unwrap_or(""),
-                approval["payload"]
-            ))
-            .wrap(Wrap { trim: false })
-            .block(Block::bordered().title("Approval · y allow · n reject")),
-            areas[2],
-        );
+    let Some((menu, items)) = app.menu() else {
+        return false;
+    };
+    let selected = app
+        .menu_state
+        .selected()
+        .unwrap_or(0)
+        .min(items.len().saturating_sub(1));
+    match key.code {
+        KeyCode::Esc => app.menu_dismissed = true,
+        KeyCode::Up => app.menu_state.select(Some(selected.saturating_sub(1))),
+        KeyCode::Down => app
+            .menu_state
+            .select(Some((selected + 1).min(items.len().saturating_sub(1)))),
+        KeyCode::Tab | KeyCode::Enter => {
+            let Some(item) = items.get(selected) else {
+                return key.code != KeyCode::Enter;
+            };
+            match menu {
+                Menu::Commands => {
+                    let Some(command) = commands::COMMANDS.iter().find(|c| c.name == item.value)
+                    else {
+                        return true;
+                    };
+                    if command.arguments {
+                        app.editor.replace(format!("/{} ", command.name));
+                    } else {
+                        app.editor.replace(format!("/{}", command.name));
+                        if key.code == KeyCode::Enter {
+                            submit(app, rpc, session, tx);
+                        }
+                    }
+                }
+                Menu::Models | Menu::Effort | Menu::Themes => {
+                    let command = match menu {
+                        Menu::Models => "model",
+                        Menu::Effort => "effort",
+                        _ => "theme",
+                    };
+                    app.editor.replace(format!("/{command} {}", item.value));
+                    if key.code == KeyCode::Enter {
+                        submit(app, rpc, session, tx);
+                    }
+                }
+            }
+        }
+        _ => return false,
     }
-    let before = &app.editor.text[..app.editor.cursor];
-    let row = before.bytes().filter(|b| *b == b'\n').count();
-    let column = Line::raw(before.rsplit('\n').next().unwrap_or_default()).width();
-    let width = areas[3].width.saturating_sub(2).max(1) as usize;
-    let x_scroll = column.saturating_sub(width.saturating_sub(1));
-    let y_scroll = row.saturating_sub(input_height.saturating_sub(3) as usize);
-    frame.render_widget(
-        Paragraph::new(app.editor.text.as_str())
-            .scroll((
-                y_scroll.min(u16::MAX as usize) as u16,
-                x_scroll.min(u16::MAX as usize) as u16,
-            ))
-            .block(Block::bordered().title("Enter send · Alt+Enter newline · /help")),
-        areas[3],
-    );
-    if areas[3].height > 2 && areas[3].width > 2 {
-        frame.set_cursor_position((
-            areas[3].x + 1 + (column - x_scroll) as u16,
-            areas[3].y + 1 + (row - y_scroll) as u16,
-        ));
-    }
-    frame.render_widget(Paragraph::new(app.status.as_str()), areas[4]);
+    true
 }

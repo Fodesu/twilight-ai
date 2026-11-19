@@ -30,6 +30,7 @@ func (a *App) WatchSession(ctx context.Context, req map[string]any, send func(ma
 	var previous string
 	var revision ledger.CommitSeq
 	var previousActorError string
+	var settingsVersion uint64
 	actorError := func() string {
 		a.mu.Lock()
 		actor := a.active[sid]
@@ -42,6 +43,7 @@ func (a *App) WatchSession(ctx context.Context, req map[string]any, send func(ma
 		return actor.lastError
 	}
 	publish := func() error {
+		settingsVersion = a.settingsVersion.Load()
 		previousActorError = actorError()
 		snapshot, err := a.GetTranscript(ctx, map[string]any{"sessionId": string(sid), "offset": float64(offset), "limit": float64(200)})
 		if err != nil {
@@ -123,7 +125,7 @@ func (a *App) WatchSession(ctx context.Context, req map[string]any, send func(ma
 			if err != nil {
 				return err
 			}
-			if page.Head.Next == revision && actorError() == previousActorError {
+			if page.Head.Next == revision && actorError() == previousActorError && settingsVersion == a.settingsVersion.Load() {
 				continue
 			}
 			if err := publish(); err != nil {
