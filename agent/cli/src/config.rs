@@ -42,7 +42,19 @@ impl Default for Config {
 
 impl Config {
     pub fn apply_env(&mut self) -> Result<()> {
-        self.resolve(None)
+        self.resolve(None)?;
+        self.key = match self.environment_key()? {
+            Some((_, key)) => key,
+            None => expand_references(&self.key, "key")?,
+        };
+        anyhow::ensure!(
+            !self
+                .key
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control()),
+            "key must be a single value without whitespace or control characters"
+        );
+        Ok(())
     }
 
     pub fn resolve(&mut self, rpc_override: Option<String>) -> Result<()> {
@@ -69,10 +81,6 @@ impl Config {
             }
             *target = expand_references(target, field)?;
         }
-        self.key = match self.environment_key()? {
-            Some((_, key)) => key,
-            None => expand_references(&self.key, "key")?,
-        };
         if let Ok(value) = std::env::var("TWILIGHT_AGENT_CONTEXT_WINDOW") {
             self.context_window = value
                 .parse::<u64>()
@@ -86,13 +94,6 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         canonical_provider(&self.provider)?;
         anyhow::ensure!(self.context_window > 0, "context_window must be positive");
-        anyhow::ensure!(
-            !self
-                .key
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control()),
-            "key must be a single value without whitespace or control characters"
-        );
         for (name, value) in [("base_url", &self.base_url), ("rpc", &self.rpc)] {
             if name == "base_url" && value.is_empty() {
                 continue;

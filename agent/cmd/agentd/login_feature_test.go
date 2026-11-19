@@ -291,7 +291,11 @@ func TestLoginAndConfiguration(t *testing.T) {
 				}
 			}
 			stop := start(fixture.env)
-			answer := requireRun("", fixture.env, "run", "greet")
+			// RPC clients use the daemon's credentials, even when their own
+			// environment cannot resolve the configured secret reference.
+			requireRun("", nil, "status")
+			requireRun("", nil, "sessions")
+			answer := requireRun("", nil, "run", "greet")
 			if !strings.Contains(answer, "Authenticated fixture answer") {
 				t.Fatalf("missing configured-key answer: %s", answer)
 			}

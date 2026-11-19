@@ -154,6 +154,9 @@ example `"key": "${MY_MODEL_KEY}"`. `config show` displays a configured key as
 `[redacted]`. `login --status` reports the credential source. `login` and
 `logout` manage `credentials.json`. A configured `key` supplies credentials
 independently of that login store.
+RPC commands and the TUI use the running daemon's provider credentials. Key
+references are resolved by the daemon and local configuration/authentication
+commands. The client's terminal can connect using its RPC settings.
 
 String settings expand `${VAR}` references after flags and environment overrides
 have been applied. For example, `"workspace": "${HOME}/Project/my-app"` and
