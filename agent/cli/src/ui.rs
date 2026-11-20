@@ -625,7 +625,7 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
                 "PgUp/PgDn or mouse wheel scroll · Ctrl+End follow\n",
                 "Esc/Ctrl+C cancel turn · Ctrl+Q quit\n",
                 "Approval · ↑↓ choose · Enter confirm · y allow once · n/Esc reject\n",
-                "Click Show more / Hide, or hover a tool and press Ctrl+O.\n",
+                "Click a tool block to expand/collapse, or hover and press Ctrl+O.\n",
                 "/new · /sessions · /resume SESSION_ID · /cancel · /help · /quit\n",
                 "/model · /effort · /theme open searchable selectors\n",
                 "/title generates a title · /title TEXT renames the session\n",

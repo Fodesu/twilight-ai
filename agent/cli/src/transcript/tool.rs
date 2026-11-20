@@ -226,7 +226,7 @@ impl Activity {
             .any(|c| c.state == State::Failed || c.state == State::Stopped)
     }
 
-    pub fn render(&self) -> (String, Option<usize>) {
+    pub fn render(&self) -> (String, bool) {
         let mut lines = Vec::new();
         let mut revealable = false;
         if self.exploration() {
@@ -292,19 +292,10 @@ impl Activity {
                 ));
             }
         }
-        let disclosure = revealable.then(|| {
-            let row = if self.expanded { 1 } else { lines.len() };
-            lines.insert(
-                row,
-                if self.expanded {
-                    "    Hide · Ctrl+O".into()
-                } else {
-                    "    Show more · Ctrl+O".into()
-                },
-            );
-            row
-        });
-        (lines.join("\n"), disclosure)
+        if revealable {
+            lines[0] = lines[0].replacen("• ", if self.expanded { "▾ " } else { "▸ " }, 1);
+        }
+        (lines.join("\n"), revealable)
     }
 }
 

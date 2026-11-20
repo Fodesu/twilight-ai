@@ -963,6 +963,127 @@ fn streaming_retries_and_snapshot_replays_reconcile_by_step() {
 }
 
 #[tokio::test]
+async fn tool_blocks_highlight_and_toggle_from_their_entire_visible_area() {
+    let rpc = Rpc::new("http://127.0.0.1:1".into()).unwrap();
+    let (tx, _rx) = mpsc::channel(8);
+    for theme in Theme::ALL {
+        for (width, height) in [(100, 30), (32, 18), (8, 10)] {
+            let mut app = App {
+                theme,
+                ..App::default()
+            };
+            app.transcript
+                .tool_call("read", "read_file", json!({"path":"你好.rs"}));
+            let output = (0..80)
+                .map(|row| format!("{row} 中文 👩‍💻 output"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            app.transcript
+                .tool_result("read", "success", &json!({"text":output}).to_string());
+            app.transcript.append("agent", "RESPONSE");
+            render(&mut app, width, height);
+            let block = app.tool_interaction.regions[0].body;
+            let point = (block.right() - 1, block.bottom() - 1);
+            let mouse = |kind, (column, row)| MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            };
+            input::handle_mouse(
+                &mut app,
+                mouse(MouseEventKind::Moved, point),
+                &rpc,
+                "fixture",
+                &tx,
+            );
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let frame = terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+            let buffer = frame.buffer;
+            for y in block.y..block.bottom() {
+                for x in block.x..block.right() {
+                    assert_eq!(
+                        buffer[(x, y)].bg,
+                        theme.palette().selection,
+                        "{theme:?} {width}x{height}, ({x}, {y}), {:?}",
+                        buffer[(x, y)]
+                    );
+                }
+            }
+            assert_eq!(buffer[(block.x, block.y)].fg, theme.palette().accent);
+            assert_ne!(
+                buffer[(block.x, block.bottom())].bg,
+                theme.palette().selection
+            );
+            input::handle_mouse(
+                &mut app,
+                mouse(MouseEventKind::Down(MouseButton::Left), point),
+                &rpc,
+                "fixture",
+                &tx,
+            );
+            render(&mut app, width, height);
+            assert!(app.tool_interaction.regions[0].expanded);
+            input::handle_mouse(
+                &mut app,
+                mouse(MouseEventKind::Moved, (0, height - 1)),
+                &rpc,
+                "fixture",
+                &tx,
+            );
+            app.transcript.move_by(30);
+            let frame = terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+            let block = app.tool_interaction.regions[0].body;
+            assert!(app.tool_interaction.regions[0].expanded);
+            let buffer = frame.buffer;
+            assert_eq!(
+                buffer[(block.right() - 1, block.y)].bg,
+                theme.palette().input().bg.unwrap()
+            );
+            // The header is above the viewport. Any visible output row still collapses it.
+            let point = (block.right() - 1, block.bottom() - 1);
+            input::handle_mouse(
+                &mut app,
+                mouse(MouseEventKind::Down(MouseButton::Left), point),
+                &rpc,
+                "fixture",
+                &tx,
+            );
+            let collapsed = render(&mut app, width, height);
+            assert!(collapsed.contains("▸"));
+            assert!(!collapsed.contains("Show more") && !collapsed.contains("Hide"));
+            assert!(!app.tool_interaction.regions[0].expanded);
+            let block = app.tool_interaction.regions[0].body;
+            // The separator below the block belongs to the transcript.
+            input::handle_mouse(
+                &mut app,
+                mouse(
+                    MouseEventKind::Down(MouseButton::Left),
+                    (block.x, block.bottom()),
+                ),
+                &rpc,
+                "fixture",
+                &tx,
+            );
+            render(&mut app, width, height);
+            assert!(!app.tool_interaction.regions[0].expanded);
+            // Geometry is rebuilt after resizing, so the new header is also clickable.
+            render(&mut app, width / 2, height);
+            let block = app.tool_interaction.regions[0].body;
+            input::handle_mouse(
+                &mut app,
+                mouse(MouseEventKind::Down(MouseButton::Left), (block.x, block.y)),
+                &rpc,
+                "fixture",
+                &tx,
+            );
+            render(&mut app, width / 2, height);
+            assert!(app.tool_interaction.regions[0].expanded);
+        }
+    }
+}
+
+#[tokio::test]
 async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output() {
     for theme in Theme::ALL {
         let mut app = App {
@@ -996,7 +1117,7 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
         ]});
         apply(&mut app, done.clone());
         let compact = render(&mut app, 100, 40);
-        assert_eq!(compact.matches("• Explored").count(), 1);
+        assert_eq!(compact.matches("▸ Explored").count(), 1);
         assert_eq!(compact.matches("cargo check").count(), 1);
         assert!(compact.contains("exit 2") && compact.contains("+2 lines"));
         assert!(compact.contains("FIVE") && !compact.lines().any(|line| line.trim() == "one"));
@@ -1060,20 +1181,19 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
         assert!(!expanded.contains("[31m"));
         assert!(!expanded.lines().any(|line| line.trim() == "one"));
 
-        let control = app
+        let block = app
             .tool_interaction
             .regions
             .iter()
             .find(|region| region.id == "r")
             .unwrap()
-            .control
-            .unwrap();
+            .body;
         input::handle_mouse(
             &mut app,
             MouseEvent {
                 kind: MouseEventKind::Down(MouseButton::Left),
-                column: control.x,
-                row: control.y,
+                column: block.x,
+                row: block.y,
                 modifiers: KeyModifiers::NONE,
             },
             &rpc,
@@ -1081,20 +1201,19 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
             &tx,
         );
         assert_eq!(render(&mut app, 100, 40), compact);
-        let control = app
+        let block = app
             .tool_interaction
             .regions
             .iter()
             .find(|region| region.id == "r")
             .unwrap()
-            .control
-            .unwrap();
+            .body;
         input::handle_mouse(
             &mut app,
             MouseEvent {
                 kind: MouseEventKind::Down(MouseButton::Left),
-                column: control.x,
-                row: control.y,
+                column: block.x,
+                row: block.y,
                 modifiers: KeyModifiers::NONE,
             },
             &rpc,
@@ -1150,8 +1269,8 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
             &mut app,
             MouseEvent {
                 kind: MouseEventKind::Down(MouseButton::Left),
-                column: control.x,
-                row: control.y,
+                column: block.x,
+                row: block.y,
                 modifiers: KeyModifiers::NONE,
             },
             &rpc,

@@ -43,7 +43,7 @@ struct Entry {
     ends: Vec<usize>,
     attempt: String,
     tool: Option<Activity>,
-    disclosure_line: Option<usize>,
+    revealable: bool,
 }
 
 impl Entry {
@@ -114,10 +114,8 @@ impl Entry {
         }
         let width = self.kind.content_width(width);
         let mut rows = self.ends.last().copied().unwrap_or(0);
-        for (index, line) in self.lines.iter().enumerate().skip(self.ends.len()) {
-            rows += if matches!(self.kind, EntryKind::Tool { compact: true, .. })
-                || self.disclosure_line == Some(index)
-            {
+        for line in self.lines.iter().skip(self.ends.len()) {
+            rows += if matches!(self.kind, EntryKind::Tool { compact: true, .. }) {
                 1
             } else {
                 Paragraph::new(line.clone())
@@ -266,6 +264,9 @@ impl Transcript {
         let Some(&target) = self.tools.get(id) else {
             return;
         };
+        if !self.entries[target].revealable {
+            return;
+        }
         self.measure(self.width.max(1));
         let index = self.ends.partition_point(|end| *end <= self.scroll);
         let offset = self
@@ -275,14 +276,19 @@ impl Transcript {
         self.follow = true;
         let activity = self.entries[target].tool.as_mut().unwrap();
         activity.expanded = !activity.expanded;
+        let collapsed = !activity.expanded;
         self.rebuild_tool(target);
         self.follow = false;
         self.measure(self.width);
-        let offset = self
-            .entries
-            .get_mut(index)
-            .map(|entry| offset.min(entry.measure(self.width).saturating_sub(1)))
-            .unwrap_or(0);
+        let offset = if index == target && collapsed {
+            // Collapsing from deep inside a result brings its summary back into view.
+            0
+        } else {
+            self.entries
+                .get_mut(index)
+                .map(|entry| offset.min(entry.measure(self.width).saturating_sub(1)))
+                .unwrap_or(0)
+        };
         self.scroll = index.checked_sub(1).map(|i| self.ends[i]).unwrap_or(0) + offset;
     }
 
@@ -294,9 +300,9 @@ impl Transcript {
             None
         };
         let activity = self.entries[index].tool.take().unwrap();
-        let (text, disclosure_line) = activity.render();
+        let (text, revealable) = activity.render();
         let mut entry = Entry::new("tool", &text);
-        entry.disclosure_line = disclosure_line;
+        entry.revealable = revealable;
         entry.kind = EntryKind::Tool {
             failed: activity.failed(),
             compact: !activity.expanded,

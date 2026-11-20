@@ -10,11 +10,7 @@ pub(super) struct ToolInteraction {
 
 impl ToolInteraction {
     pub fn hovered(&self) -> Option<&str> {
-        let point = self.pointer?;
-        self.regions
-            .iter()
-            .find(|region| region.body.contains(point))
-            .map(|region| region.id.as_str())
+        self.tool_at(self.pointer?)
     }
 
     pub fn target(&self) -> Option<&str> {
@@ -22,7 +18,13 @@ impl ToolInteraction {
             // Keyboard-only use targets the latest visible activity until a pointer is observed.
             self.pointer
                 .is_none()
-                .then(|| self.regions.last().map(|region| region.id.as_str()))
+                .then(|| {
+                    self.regions
+                        .iter()
+                        .rev()
+                        .find(|region| region.expandable)
+                        .map(|region| region.id.as_str())
+                })
                 .flatten()
         })
     }
@@ -33,14 +35,10 @@ impl ToolInteraction {
         previous.as_deref() != self.hovered()
     }
 
-    pub fn control_at(&self, point: Position) -> Option<&str> {
+    pub fn tool_at(&self, point: Position) -> Option<&str> {
         self.regions
             .iter()
-            .find(|region| {
-                region
-                    .control
-                    .is_some_and(|control| control.contains(point))
-            })
+            .find(|region| region.expandable && region.body.contains(point))
             .map(|region| region.id.as_str())
     }
 }

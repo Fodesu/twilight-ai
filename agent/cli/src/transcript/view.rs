@@ -20,7 +20,8 @@ struct VisibleEntry {
 pub struct ToolRegion {
     pub id: String,
     pub body: Rect,
-    pub control: Option<Rect>,
+    pub expandable: bool,
+    pub expanded: bool,
 }
 
 pub struct Viewport {
@@ -85,7 +86,7 @@ impl Viewport {
                     } else {
                         palette.muted
                     };
-                    if compact || entry.disclosure_line == Some(index) {
+                    if compact {
                         let mut clipped = String::new();
                         let mut used = 0;
                         let span = ratatui::text::Span::raw(&text);
@@ -126,25 +127,11 @@ impl Viewport {
                 content_width,
                 body_end.saturating_sub(body_start) as u16,
             );
-            let tool = entry.tool.as_ref().map(|activity| {
-                let control = entry.disclosure_line.and_then(|line| {
-                    let row = before + line.checked_sub(1).map(|i| entry.ends[i]).unwrap_or(0);
-                    (row >= scroll && row < end_row).then(|| {
-                        Rect::new(
-                            4.min(width),
-                            (row - scroll) as u16,
-                            (entry.lines[line].width() as u16)
-                                .min(width)
-                                .saturating_sub(4),
-                            1,
-                        )
-                    })
-                });
-                ToolRegion {
-                    id: activity.calls[0].id.clone(),
-                    body,
-                    control,
-                }
+            let tool = entry.tool.as_ref().map(|activity| ToolRegion {
+                id: activity.calls[0].id.clone(),
+                body,
+                expandable: entry.revealable,
+                expanded: activity.expanded,
             });
             visible.push(VisibleEntry {
                 panel: Rect::new(
@@ -181,7 +168,8 @@ impl Viewport {
                 ToolRegion {
                     id: tool.id.clone(),
                     body: translate(tool.body),
-                    control: tool.control.map(translate),
+                    expandable: tool.expandable,
+                    expanded: tool.expanded,
                 }
             })
             .collect()
@@ -208,14 +196,16 @@ impl Widget for Viewport {
                     .render(translate(entry.panel), buffer);
             }
             entry.paragraph.render(translate(entry.body), buffer);
-            if let Some(tool) = entry.tool
-                && let Some(control) = tool.control
-                && self.hovered.as_deref() == Some(tool.id.as_str())
-            {
-                buffer.set_style(
-                    translate(control),
-                    Style::new().fg(self.palette.accent).bold().underlined(),
-                );
+            if let Some(tool) = entry.tool {
+                let hovered = tool.expandable && self.hovered.as_deref() == Some(tool.id.as_str());
+                let background = if hovered {
+                    self.palette.selection
+                } else if tool.expanded {
+                    self.palette.input().bg.unwrap_or(self.palette.panel)
+                } else {
+                    self.palette.bg
+                };
+                buffer.set_style(translate(tool.body), Style::new().bg(background));
             }
         }
     }

@@ -192,7 +192,7 @@ pub(super) fn handle_mouse(
             app.dirty = true;
         }
         MouseEventKind::Down(MouseButton::Left) => {
-            if let Some(id) = app.tool_interaction.control_at(point).map(str::to_owned) {
+            if let Some(id) = app.tool_interaction.tool_at(point).map(str::to_owned) {
                 app.transcript.toggle_tool(&id);
                 app.dirty = true;
             }
