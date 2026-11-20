@@ -1,4 +1,4 @@
-use crossterm::{event, execute};
+use crossterm::{cursor::SetCursorStyle, event, execute};
 use std::io;
 
 /// Restores input modes on normal exit, RPC errors, and unwinding.
@@ -14,7 +14,8 @@ impl InputModes {
         execute!(
             io::stdout(),
             event::EnableBracketedPaste,
-            event::EnableMouseCapture
+            event::EnableMouseCapture,
+            SetCursorStyle::BlinkingBar
         )?;
         // Unsupported terminals ignore the progressive keyboard escape code.
         // Legacy transports still provide Ctrl+W and Ctrl+U editing sequences.
@@ -37,7 +38,8 @@ impl Drop for InputModes {
         let _ = execute!(
             io::stdout(),
             event::DisableBracketedPaste,
-            event::DisableMouseCapture
+            event::DisableMouseCapture,
+            SetCursorStyle::DefaultUserShape
         );
     }
 }

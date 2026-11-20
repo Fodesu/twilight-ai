@@ -4,6 +4,7 @@ use crate::{
 };
 use crate::{input_id, rpc::Rpc, transcript::Transcript};
 use anyhow::{Context, Result};
+use crossterm::SynchronizedUpdate;
 use crossterm::event::{self, Event, KeyEventKind};
 use ratatui::{DefaultTerminal, widgets::ListState};
 use serde_json::{Value, json};
@@ -380,7 +381,11 @@ pub async fn run(
             app.dirty = true;
         }
         if app.dirty {
-            terminal.draw(|frame| view::draw(frame, &mut app))?;
+            std::io::stdout().sync_update(|_| {
+                terminal
+                    .draw(|frame| view::draw(frame, &mut app))
+                    .map(|_| ())
+            })??;
             app.dirty = false;
         }
         if !event::poll(Duration::from_millis(16))? {
