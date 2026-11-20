@@ -1,7 +1,8 @@
 use super::input::menu_key;
+use super::layout::ScreenLayout;
 use super::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::{Terminal, backend::TestBackend, style::Color};
+use ratatui::{Terminal, backend::TestBackend, layout::Rect, style::Color};
 
 fn render(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -271,6 +272,71 @@ fn messages_use_visual_hierarchy_without_conversation_role_titles() {
         );
         for (width, height) in [(40, 12), (10, 5), (1, 1)] {
             render(&mut app, width, height);
+        }
+    }
+}
+
+#[test]
+fn composer_uses_message_background_inline_prompt_and_padding_while_scrolling() {
+    for theme in Theme::ALL {
+        for width in [40, 100] {
+            for (text, first_symbol, cursor_column, cursor_row) in [
+                (String::new(), "A", Some(0), 1),
+                ("draft\n中文".into(), "d", Some(4), 2),
+                ("x".repeat(160), "x", None, 1),
+                (
+                    "one\ntwo\nthree\nfour\nfive\nsix\n中文".into(),
+                    "t",
+                    Some(4),
+                    5,
+                ),
+            ] {
+                let mut app = App {
+                    theme,
+                    ..App::default()
+                };
+                app.editor.replace(text);
+                let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+                terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+                let editor = ScreenLayout::new(
+                    Rect::new(0, 0, width, 24),
+                    app.layout,
+                    app.editor.text.split('\n').count(),
+                    None,
+                    0,
+                )
+                .editor;
+                let buffer = terminal.backend().buffer();
+                let content_x = editor.x + 3;
+                let first_row = editor.y + 1;
+                let palette = theme.palette();
+                assert_eq!(buffer[(editor.x + 1, first_row)].symbol(), ">");
+                assert_eq!(buffer[(editor.x + 1, first_row)].fg, palette.accent);
+                assert_eq!(buffer[(content_x, first_row)].symbol(), first_symbol);
+                for y in editor.y..editor.bottom() {
+                    assert_eq!(buffer[(editor.x, y)].symbol(), "│");
+                    assert_eq!(buffer[(editor.x, y)].fg, palette.border);
+                    for x in [editor.x, editor.x + 1, content_x, editor.right() - 1] {
+                        assert_eq!(buffer[(x, y)].bg, palette.input().bg.unwrap());
+                    }
+                }
+                for y in [editor.y, editor.bottom() - 1] {
+                    for x in editor.x + 1..editor.right() {
+                        assert_eq!(buffer[(x, y)].symbol(), " ");
+                    }
+                }
+                for y in first_row + 1..editor.bottom() {
+                    assert_eq!(buffer[(editor.x + 1, y)].symbol(), " ");
+                }
+                let cursor = terminal.get_cursor_position().unwrap();
+                assert_eq!(
+                    (cursor.x, cursor.y),
+                    (
+                        cursor_column.map_or(editor.right() - 2, |offset| content_x + offset),
+                        editor.y + cursor_row,
+                    )
+                );
+            }
         }
     }
 }
@@ -754,9 +820,10 @@ fn themes_render_history_selectors_and_unicode_editor_at_terminal_sizes() {
                 assert!(
                     background == shown_theme.palette().bg
                         || background == shown_theme.palette().panel
+                        || background == shown_theme.palette().input().bg.unwrap()
                 );
                 if theme == Theme::Terminal && text != "/theme " {
-                    assert_eq!(background, Color::Reset);
+                    assert!(matches!(background, Color::Reset | Color::DarkGray));
                 }
                 let cursor = terminal.get_cursor_position().unwrap();
                 assert!(cursor.x < width && cursor.y < height);

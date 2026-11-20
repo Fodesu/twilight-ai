@@ -2,10 +2,10 @@ use super::{App, layout::ScreenLayout, status};
 use crate::commands::Menu;
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Constraint, Layout, Rect},
     style::{Style, Stylize},
     text::Line,
-    widgets::{Block, BorderType, List, ListItem, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, List, ListItem, Padding, Paragraph, Wrap},
 };
 
 pub(super) fn draw(frame: &mut Frame, app: &mut App) {
@@ -130,13 +130,19 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     let before = &app.editor.text[..app.editor.cursor];
     let row = before.bytes().filter(|b| *b == b'\n').count();
     let column = Line::raw(before.rsplit('\n').next().unwrap_or_default()).width();
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(palette.accent))
-        .style(Style::new().bg(palette.panel))
-        .title(" › ".fg(palette.accent).bold());
-    let inner = block.inner(regions.editor);
+    let block = Block::default()
+        .borders(Borders::LEFT)
+        .border_style(Style::new().fg(palette.border))
+        .style(palette.input())
+        .padding(Padding::new(0, 1, 1, 1));
+    let columns = Layout::horizontal([Constraint::Length(2), Constraint::Min(0)])
+        .split(block.inner(regions.editor));
+    let inner = columns[1];
     frame.render_widget(block, regions.editor);
+    frame.render_widget(
+        Paragraph::new("> ").style(Style::new().fg(palette.accent).bold()),
+        columns[0],
+    );
     let x_scroll = column.saturating_sub(inner.width.saturating_sub(1) as usize);
     let y_scroll = row.saturating_sub(inner.height.saturating_sub(1) as usize);
     let (text, style) = if app.editor.text.is_empty() {
