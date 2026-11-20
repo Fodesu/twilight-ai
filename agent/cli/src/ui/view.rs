@@ -20,6 +20,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
         !app.approvals.is_empty(),
     );
     let content = regions.transcript;
+    app.tool_interaction.regions.clear();
     if app.transcript.is_empty() && content.height > 4 {
         let welcome = Rect::new(
             content.x + 1,
@@ -38,11 +39,12 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
             welcome,
         );
     } else {
-        frame.render_widget(
-            app.transcript
-                .viewport(content.width, content.height, palette),
-            content,
-        );
+        let viewport = app
+            .transcript
+            .viewport(content.width, content.height, palette);
+        app.tool_interaction.regions = viewport.tool_regions(content);
+        let hovered = app.tool_interaction.hovered().map(str::to_owned);
+        frame.render_widget(viewport.with_hover(hovered), content);
     }
     if let Some(approval) = app.approvals.first() {
         frame.render_widget(

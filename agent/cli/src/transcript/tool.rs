@@ -187,8 +187,9 @@ impl Activity {
             .any(|c| c.state == State::Failed || c.state == State::Stopped)
     }
 
-    pub fn render(&self) -> String {
+    pub fn render(&self) -> (String, Option<usize>) {
         let mut lines = Vec::new();
+        let mut revealable = false;
         if self.exploration() {
             let title = if self
                 .calls
@@ -222,6 +223,7 @@ impl Activity {
                 lines.extend(summary.lines().skip(1).map(|line| format!("    {line}")));
             }
             let details = call.details();
+            revealable |= !details.is_empty() || summary.lines().count() > 1;
             // Read/list/search results stay quiet in the compact conversation.
             // Failures and shell/edit results expose a small, bounded preview.
             let limit = if self.expanded {
@@ -234,14 +236,14 @@ impl Activity {
             let omitted = details.len().saturating_sub(limit);
             let tail_preview = !self.expanded && call.name == "shell";
             if tail_preview && omitted > 0 {
-                lines.push(format!("    … +{omitted} lines · Ctrl+O expand"));
+                lines.push(format!("    … +{omitted} lines"));
             }
             let start = if tail_preview { omitted } else { 0 };
             for line in details.iter().skip(start).take(limit) {
                 lines.push(format!("    {line}"));
             }
             if omitted > 0 && !tail_preview && limit > 0 {
-                lines.push(format!("    … +{omitted} lines · Ctrl+O expand"));
+                lines.push(format!("    … +{omitted} lines"));
             }
             if !self.expanded && call.exploration() && !details.is_empty() && limit == 0 {
                 lines.last_mut().unwrap().push_str(&format!(
@@ -251,7 +253,19 @@ impl Activity {
                 ));
             }
         }
-        lines.join("\n")
+        let disclosure = revealable.then(|| {
+            let row = if self.expanded { 1 } else { lines.len() };
+            lines.insert(
+                row,
+                if self.expanded {
+                    "    Hide · Ctrl+O".into()
+                } else {
+                    "    Show more · Ctrl+O".into()
+                },
+            );
+            row
+        });
+        (lines.join("\n"), disclosure)
     }
 }
 

@@ -20,6 +20,7 @@ mod input;
 mod layout;
 mod status;
 mod terminal;
+mod tools;
 mod view;
 mod warnings;
 
@@ -50,6 +51,7 @@ struct App {
     title_requested: bool,
     warnings: Warnings,
     transcript: Transcript,
+    tool_interaction: tools::ToolInteraction,
     seen: HashSet<String>,
     editor: Editor,
     history: Vec<String>,
@@ -86,7 +88,7 @@ impl App {
         } else if !self.transcript.follow {
             "Scrollback · CtrlEnd follow · / commands"
         } else {
-            "/ commands · Ctrl+O tools · Alt↵ newline · CtrlQ quit"
+            "/ commands · Ctrl+O hovered tool · Alt↵ newline · CtrlQ quit"
         };
         let title = if !self.title.is_empty() {
             self.title.as_str()
@@ -381,20 +383,7 @@ pub async fn run(
                 app.editor.insert(&text);
                 app.dirty = true;
             }
-            Event::Mouse(mouse) => {
-                match mouse.kind {
-                    event::MouseEventKind::ScrollUp if app.warnings.open => {
-                        app.warnings.scroll = app.warnings.scroll.saturating_sub(3)
-                    }
-                    event::MouseEventKind::ScrollDown if app.warnings.open => {
-                        app.warnings.scroll = app.warnings.scroll.saturating_add(3)
-                    }
-                    event::MouseEventKind::ScrollUp => app.transcript.move_by(-3),
-                    event::MouseEventKind::ScrollDown => app.transcript.move_by(3),
-                    _ => {}
-                }
-                app.dirty = true;
-            }
+            Event::Mouse(mouse) => input::handle_mouse(&mut app, mouse),
             Event::Key(key)
                 if key.kind == KeyEventKind::Press || key.kind == KeyEventKind::Repeat =>
             {
@@ -623,11 +612,11 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
                 "Enter send · Alt+Enter newline · Ctrl+P/N input history\n",
                 "PgUp/PgDn or mouse wheel scroll · Ctrl+End follow\n",
                 "Esc/Ctrl+C cancel turn · Ctrl+Q quit · y/n approve/reject\n",
-                "Ctrl+O reveals tool arguments, edits and retained output.\n",
+                "Click Show more / Hide, or hover a tool and press Ctrl+O.\n",
                 "/new · /sessions · /resume SESSION_ID · /cancel · /help · /quit\n",
                 "/model · /effort · /theme open searchable selectors\n",
                 "/title generates a title · /title TEXT renames the session\n",
-                "F2 view warnings · Esc close warnings · Ctrl+O expand/collapse tools\n",
+                "F2 view warnings · Esc close warnings · Ctrl+O toggle hovered tool\n",
                 "↑↓ navigate suggestions · Tab complete · Enter select · Esc dismiss\n",
                 "Prefix a message with /steer to deliver it to the active turn."
             ),

@@ -1,11 +1,16 @@
 use crate::theme::Palette;
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::{
+    text::Line,
+    widgets::{Paragraph, Wrap},
+};
 use std::collections::{HashMap, HashSet};
 
+mod markdown;
 mod tool;
 mod view;
 use serde_json::Value;
 use tool::{Activity, Call, State};
+pub use view::ToolRegion;
 
 #[derive(Default)]
 enum EntryKind {
@@ -32,10 +37,12 @@ impl EntryKind {
 #[derive(Default)]
 struct Entry {
     kind: EntryKind,
-    lines: Vec<String>,
+    lines: Vec<Line<'static>>,
+    markdown: Option<markdown::Markdown>,
     ends: Vec<usize>,
     attempt: String,
     tool: Option<Activity>,
+    disclosure_line: Option<usize>,
 }
 
 impl Entry {
@@ -43,36 +50,53 @@ impl Entry {
         let kind = match role {
             "you" => EntryKind::Input,
             "agent" => EntryKind::Assistant,
+            "tool" => EntryKind::Tool {
+                failed: false,
+                compact: true,
+            },
             _ => EntryKind::Detail,
         };
         let lines = match &kind {
-            EntryKind::Detail => vec![role.into(), String::new(), String::new()],
-            _ => vec![String::new()],
+            EntryKind::Detail => vec![Line::raw(role.to_owned()), Line::default(), Line::default()],
+            _ => vec![Line::default()],
         };
+        let markdown = matches!(kind, EntryKind::Assistant).then(markdown::Markdown::default);
         let mut entry = Self {
             kind,
             lines,
+            markdown,
             ..Self::default()
         };
         entry.append(text);
+        if let Some(markdown) = &mut entry.markdown {
+            markdown.finish();
+        }
         entry
     }
 
     fn append(&mut self, text: &str) {
+        if let Some(markdown) = &mut self.markdown {
+            markdown.append(text);
+            return;
+        }
         self.ends.truncate(self.lines.len().saturating_sub(1));
         for (index, mut part) in text.split('\n').enumerate() {
             if index > 0 {
-                self.lines.push(String::new());
+                self.lines.push(Line::default());
             }
             while !part.is_empty() {
                 let line = self.lines.last_mut().unwrap();
+                if line.spans.is_empty() {
+                    line.spans.push(ratatui::text::Span::raw(String::new()));
+                }
+                let line = line.spans[0].content.to_mut();
                 // Bound each item's local Paragraph scroll, including Unicode.
                 let mut take = part.len().min(8192 - line.len());
                 while !part.is_char_boundary(take) {
                     take -= 1;
                 }
                 if take == 0 {
-                    self.lines.push(String::new());
+                    self.lines.push(Line::default());
                     continue;
                 }
                 line.push_str(&part[..take]);
@@ -82,13 +106,20 @@ impl Entry {
     }
 
     fn measure(&mut self, width: u16) -> usize {
+        if let Some(markdown) = &mut self.markdown
+            && let Some(changed) = markdown.update(&mut self.lines)
+        {
+            self.ends.truncate(changed);
+        }
         let width = self.kind.content_width(width);
         let mut rows = self.ends.last().copied().unwrap_or(0);
-        for line in &self.lines[self.ends.len()..] {
-            rows += if matches!(self.kind, EntryKind::Tool { compact: true, .. }) {
+        for (index, line) in self.lines.iter().enumerate().skip(self.ends.len()) {
+            rows += if matches!(self.kind, EntryKind::Tool { compact: true, .. })
+                || self.disclosure_line == Some(index)
+            {
                 1
             } else {
-                Paragraph::new(line.as_str())
+                Paragraph::new(line.clone())
                     .wrap(Wrap { trim: false })
                     .line_count(width)
                     .max(1)
@@ -111,7 +142,6 @@ pub struct Transcript {
     width: u16,
     streaming: HashMap<String, usize>,
     tools: HashMap<String, usize>,
-    tools_expanded: bool,
     pending_tools: HashSet<String>,
     pub scroll: usize,
     pub follow: bool,
@@ -119,7 +149,13 @@ pub struct Transcript {
 
 impl Transcript {
     pub fn is_empty(&self) -> bool {
-        self.entries.iter().all(|entry| entry.lines.is_empty())
+        self.entries.iter().all(|entry| {
+            entry.lines.is_empty()
+                && entry
+                    .markdown
+                    .as_ref()
+                    .is_none_or(markdown::Markdown::is_empty)
+        })
     }
 
     pub fn append(&mut self, role: &str, text: &str) {
@@ -143,10 +179,7 @@ impl Transcript {
         let index = group.unwrap_or_else(|| {
             let index = self.entries.len();
             self.entries.push(Entry {
-                tool: Some(Activity {
-                    expanded: self.tools_expanded,
-                    ..Activity::default()
-                }),
+                tool: Some(Activity::default()),
                 ..Entry::default()
             });
             index
@@ -221,31 +254,28 @@ impl Transcript {
         }
     }
 
-    pub fn toggle_tools(&mut self) {
-        let following = self.follow;
+    pub fn toggle_tool(&mut self, id: &str) {
+        let Some(&target) = self.tools.get(id) else {
+            return;
+        };
         self.measure(self.width.max(1));
         let index = self.ends.partition_point(|end| *end <= self.scroll);
         let offset = self
             .scroll
             .saturating_sub(index.checked_sub(1).map(|i| self.ends[i]).unwrap_or(0));
-        // Rebuild all disclosures in one pass, then restore the top visible entry.
+        // An explicit disclosure keeps the reading anchor, including at the live tail.
         self.follow = true;
-        self.tools_expanded = !self.tools_expanded;
-        let indexes = self.tools.values().copied().collect::<HashSet<_>>();
-        for index in indexes {
-            self.entries[index].tool.as_mut().unwrap().expanded = self.tools_expanded;
-            self.rebuild_tool(index);
-        }
-        self.follow = following;
-        if !following {
-            self.measure(self.width);
-            let offset = self
-                .entries
-                .get_mut(index)
-                .map(|entry| offset.min(entry.measure(self.width).saturating_sub(1)))
-                .unwrap_or(0);
-            self.scroll = index.checked_sub(1).map(|i| self.ends[i]).unwrap_or(0) + offset;
-        }
+        let activity = self.entries[target].tool.as_mut().unwrap();
+        activity.expanded = !activity.expanded;
+        self.rebuild_tool(target);
+        self.follow = false;
+        self.measure(self.width);
+        let offset = self
+            .entries
+            .get_mut(index)
+            .map(|entry| offset.min(entry.measure(self.width).saturating_sub(1)))
+            .unwrap_or(0);
+        self.scroll = index.checked_sub(1).map(|i| self.ends[i]).unwrap_or(0) + offset;
     }
 
     fn rebuild_tool(&mut self, index: usize) {
@@ -256,7 +286,9 @@ impl Transcript {
             None
         };
         let activity = self.entries[index].tool.take().unwrap();
-        let mut entry = Entry::new("agent", &activity.render());
+        let (text, disclosure_line) = activity.render();
+        let mut entry = Entry::new("tool", &text);
+        entry.disclosure_line = disclosure_line;
         entry.kind = EntryKind::Tool {
             failed: activity.failed(),
             compact: !activity.expanded,
@@ -282,8 +314,11 @@ impl Transcript {
             index
         });
         let entry = &mut self.entries[index];
-        if entry.attempt != attempt || entry.lines.is_empty() {
-            *entry = Entry::new("agent", "");
+        if entry.attempt != attempt || entry.markdown.is_none() {
+            *entry = Entry {
+                markdown: Some(markdown::Markdown::default()),
+                ..Entry::default()
+            };
             entry.attempt = attempt.to_owned();
         }
         entry.append(delta);
@@ -464,19 +499,127 @@ mod features {
                         .to_string(),
                 );
                 assert_eq!(capture(&mut transcript), original);
-                transcript.toggle_tools();
+                transcript.toggle_tool("run");
                 assert_eq!(capture(&mut transcript), original);
-                transcript.toggle_tools();
+                transcript.toggle_tool("run");
                 assert_eq!(capture(&mut transcript), original);
-                transcript.toggle_tools();
+                transcript.toggle_tool("run");
                 transcript.scroll = 40;
                 transcript.follow = false;
                 capture(&mut transcript);
-                transcript.toggle_tools();
+                transcript.toggle_tool("run");
                 transcript.measure(width);
                 assert!(transcript.scroll < transcript.ends[0]);
             }
         }
+    }
+
+    #[test]
+    fn incremental_markdown_matches_complete_source_across_chunks_themes_and_resizes() {
+        let cases = [
+            "# Heading\n\nHello **bold** and *italic*, `code`, ~~removed~~ and [link](https://example.com).\n\nLast 中文 👩‍💻 é line",
+            "Paragraph\n---\n\n- first\n- second\n  - nested\n\n  another paragraph\n\n> quote\n> next\n\n1. ordered\n2. next\n\n- [x] done\n- [ ] todo\n",
+            "Intro\n\n| Name | Value |\n| --- | --- |\n| **中文** | 123 |\n| Other | `code` |\n\nAfter the table",
+            "Before\n\n```rust\nfn main() {\n\n    println!(\"中文\");\n}\n```\n\nAfter\n\n~~~text\nremaining\n",
+            "[label][target]\n\nStable paragraph\n\n[target]: https://example.com\n\nFinal [label][target]",
+            "First\n\n<div>html</div>\n\nEnd\n",
+        ];
+        for theme in crate::theme::Theme::ALL {
+            for source in cases {
+                for chunk_size in [1, 7, 23] {
+                    let mut transcript = Transcript::default();
+                    transcript.tail();
+                    let mut raw = String::new();
+                    let chars = source.chars().collect::<Vec<_>>();
+                    for (step, chunk) in chars.chunks(chunk_size).enumerate() {
+                        let delta = chunk.iter().collect::<String>();
+                        raw.push_str(&delta);
+                        transcript.stream_delta("step", "attempt", &delta);
+                        let width = [80, 24, 8, 1][step % 4];
+                        let area = Rect::new(2, 3, width, 32);
+                        let mut actual = Buffer::empty(area);
+                        let mut expected = Buffer::empty(area);
+                        actual.set_style(area, theme.palette().base());
+                        expected.set_style(area, theme.palette().base());
+                        transcript
+                            .viewport(width, 32, theme.palette())
+                            .render(area, &mut actual);
+                        let mut reference = Transcript::default();
+                        reference.append("agent", &raw);
+                        reference.tail();
+                        reference
+                            .viewport(width, 32, theme.palette())
+                            .render(area, &mut expected);
+                        assert_eq!(
+                            actual, expected,
+                            "{theme:?} chunk {chunk_size}, source {raw:?}"
+                        );
+                    }
+                    let before = transcript.entries[0].lines.clone();
+                    transcript.commit_stream("step", source);
+                    transcript.measure(80);
+                    assert_eq!(
+                        transcript.entries[0].lines, before,
+                        "final source {source:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn markdown_stream_bounds_preview_and_appends_large_fences_without_reparsing_history() {
+        let palette = crate::theme::Theme::default().palette();
+        let mut transcript = Transcript::default();
+        transcript.tail();
+        transcript.stream_delta("long", "attempt", &"中文".repeat(20_000));
+        transcript.viewport(80, 24, palette);
+        assert!(
+            transcript.entries[0]
+                .lines
+                .iter()
+                .map(|line| line.to_string().len())
+                .sum::<usize>()
+                <= 8200
+        );
+        transcript.commit_stream("long", &"中文".repeat(20_000));
+        transcript.viewport(80, 24, palette);
+        assert_eq!(
+            transcript.entries[0]
+                .lines
+                .iter()
+                .map(|line| line.to_string().len())
+                .sum::<usize>(),
+            120_000
+        );
+
+        let mut transcript = Transcript::default();
+        transcript.tail();
+        transcript.stream_delta("fence", "attempt", "# Build\n\n```rust\n");
+        transcript.viewport(80, 24, palette);
+        let mut timings = Vec::new();
+        for line in 0..10_000 {
+            let started = Instant::now();
+            transcript.stream_delta("fence", "attempt", &format!("let value_{line} = {line};\n"));
+            transcript.viewport(80, 24, palette);
+            timings.push(started.elapsed());
+        }
+        timings.sort();
+        eprintln!(
+            "10k streamed code lines, append+layout p50 {:?}, p95 {:?}",
+            timings[5000], timings[9500]
+        );
+        assert!(transcript.scroll > 9_900);
+        transcript.stream_delta("fence", "attempt", "```\n\n**Complete**");
+        transcript.viewport(80, 24, palette);
+        assert!(
+            transcript.entries[0]
+                .lines
+                .last()
+                .unwrap()
+                .to_string()
+                .contains("Complete")
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use super::input::menu_key;
 use super::*;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 
 fn render(app: &mut App, width: u16, height: u16) -> String {
@@ -810,13 +810,9 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
             "session",
             &tx,
         );
-        let expanded = render(&mut app, 100, 40);
-        assert!(
-            expanded.contains("SEARCH_SECRET")
-                && expanded.contains("1    READ_SECRET")
-                && expanded.contains("FIVE")
-        );
-        assert!(!expanded.contains("[31m"));
+        let shell_expanded = render(&mut app, 100, 40);
+        assert!(shell_expanded.lines().any(|line| line.trim() == "one"));
+        assert!(!shell_expanded.contains("READ_SECRET"));
         input::handle_key(
             &mut app,
             KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
@@ -825,6 +821,124 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
             &tx,
         );
         assert_eq!(render(&mut app, 100, 40), compact);
+
+        let region = app
+            .tool_interaction
+            .regions
+            .iter()
+            .find(|region| region.id == "r")
+            .unwrap()
+            .clone();
+        input::handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: region.body.x + 1,
+                row: region.body.y,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        input::handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            &rpc,
+            "session",
+            &tx,
+        );
+        let expanded = render(&mut app, 100, 40);
+        assert!(
+            expanded.contains("SEARCH_SECRET")
+                && expanded.contains("1    READ_SECRET")
+                && expanded.contains("FIVE")
+        );
+        assert!(!expanded.contains("[31m"));
+        assert!(!expanded.lines().any(|line| line.trim() == "one"));
+
+        let control = app
+            .tool_interaction
+            .regions
+            .iter()
+            .find(|region| region.id == "r")
+            .unwrap()
+            .control
+            .unwrap();
+        input::handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: control.x,
+                row: control.y,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        assert_eq!(render(&mut app, 100, 40), compact);
+        let control = app
+            .tool_interaction
+            .regions
+            .iter()
+            .find(|region| region.id == "r")
+            .unwrap()
+            .control
+            .unwrap();
+        input::handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: control.x,
+                row: control.y,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        assert!(render(&mut app, 100, 40).contains("READ_SECRET"));
+        // Pointer motion within the same tool does not schedule another frame.
+        app.dirty = false;
+        let region = app
+            .tool_interaction
+            .regions
+            .iter()
+            .find(|region| region.id == "r")
+            .unwrap()
+            .body;
+        input::handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: region.x + 2,
+                row: region.y,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        assert!(!app.dirty);
+        input::handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: 99,
+                row: 39,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        input::handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            &rpc,
+            "session",
+            &tx,
+        );
+        assert!(render(&mut app, 100, 40).contains("READ_SECRET"));
+        app.warnings.update("fixture", "A warning");
+        app.warnings.open = true;
+        input::handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: control.x,
+                row: control.y,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        app.warnings.open = false;
+        assert!(render(&mut app, 100, 40).contains("READ_SECRET"));
         for (width, height) in [(40, 12), (8, 5), (1, 1)] {
             render(&mut app, width, height);
         }

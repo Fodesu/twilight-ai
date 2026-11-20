@@ -3,7 +3,7 @@ use crate::{
     commands::{self, Menu},
     rpc::Rpc,
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -22,7 +22,11 @@ pub(super) fn handle_key(
     } else if !menu_key(app, key, rpc, session, tx) {
         match key.code {
             KeyCode::Char('q') if control => app.quit = true,
-            KeyCode::Char('o') if control => app.transcript.toggle_tools(),
+            KeyCode::Char('o') if control => {
+                if let Some(id) = app.tool_interaction.target().map(str::to_owned) {
+                    app.transcript.toggle_tool(&id);
+                }
+            }
             KeyCode::Char('c') if control => {
                 action(rpc, session, "CancelTurn", json!({}), tx, None)
             }
@@ -142,4 +146,38 @@ pub(super) fn menu_key(
         _ => return false,
     }
     true
+}
+
+pub(super) fn handle_mouse(app: &mut App, event: MouseEvent) {
+    let point = (event.column, event.row).into();
+    let hover_changed = app.tool_interaction.move_pointer(point);
+    if app.warnings.open {
+        match event.kind {
+            MouseEventKind::ScrollUp => app.warnings.scroll = app.warnings.scroll.saturating_sub(3),
+            MouseEventKind::ScrollDown => {
+                app.warnings.scroll = app.warnings.scroll.saturating_add(3)
+            }
+            _ => return,
+        }
+        app.dirty = true;
+        return;
+    }
+    app.dirty |= hover_changed;
+    match event.kind {
+        MouseEventKind::ScrollUp => {
+            app.transcript.move_by(-3);
+            app.dirty = true;
+        }
+        MouseEventKind::ScrollDown => {
+            app.transcript.move_by(3);
+            app.dirty = true;
+        }
+        MouseEventKind::Down(MouseButton::Left) => {
+            if let Some(id) = app.tool_interaction.control_at(point).map(str::to_owned) {
+                app.transcript.toggle_tool(&id);
+                app.dirty = true;
+            }
+        }
+        _ => {}
+    }
 }
