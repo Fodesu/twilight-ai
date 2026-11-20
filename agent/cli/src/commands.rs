@@ -11,6 +11,7 @@ pub enum Menu {
     Models,
     Effort,
     Themes,
+    Sessions,
 }
 
 pub struct Choice {
@@ -57,7 +58,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "resume",
-        hint: "Resume a session by ID",
+        hint: "Search and resume a saved conversation",
         arguments: true,
     },
     Command {
@@ -106,6 +107,14 @@ impl Search {
                     .or_else(|| {
                         pattern
                             .score(
+                                Utf32Str::new(&item.label, &mut self.buffer),
+                                &mut self.matcher,
+                            )
+                            .map(|score| (false, score))
+                    })
+                    .or_else(|| {
+                        pattern
+                            .score(
                                 Utf32Str::new(&item.detail, &mut self.buffer),
                                 &mut self.matcher,
                             )
@@ -116,6 +125,28 @@ impl Search {
             .collect::<Vec<_>>();
         matched.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         matched.into_iter().map(|(_, item)| item).collect()
+    }
+
+    pub fn sessions(&mut self, sessions: &[Value], query: &str, current: &str) -> Vec<Choice> {
+        self.fuzzy_choices(
+            sessions
+                .iter()
+                .map(|session| {
+                    let id = session["sessionId"].as_str().unwrap_or_default();
+                    let title = session["title"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Untitled session");
+                    Choice {
+                        value: id.into(),
+                        label: title.into(),
+                        detail: id.into(),
+                        current: id == current,
+                    }
+                })
+                .collect(),
+            query.trim(),
+        )
     }
 
     pub fn choices(

@@ -133,10 +133,11 @@ pub(super) fn menu_key(
                         }
                     }
                 }
-                Menu::Models | Menu::Effort | Menu::Themes => {
+                Menu::Models | Menu::Effort | Menu::Themes | Menu::Sessions => {
                     let command = match menu {
                         Menu::Models => "model",
                         Menu::Effort => "effort",
+                        Menu::Sessions => "resume",
                         _ => "theme",
                     };
                     app.editor.replace(format!("/{command} {}", item.value));

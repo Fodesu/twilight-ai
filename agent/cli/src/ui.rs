@@ -42,6 +42,10 @@ struct App {
     search: RefCell<commands::Search>,
     models: Vec<Value>,
     models_loading: bool,
+    session_id: String,
+    sessions: Vec<Value>,
+    sessions_loading: bool,
+    sessions_error: bool,
     menu_state: ListState,
     menu_dismissed: bool,
     notice: String,
@@ -126,6 +130,16 @@ impl App {
         if self.menu_dismissed || !self.approvals.is_empty() {
             return None;
         }
+        if let Some(query) = self.editor.text.strip_prefix("/resume ")
+            && !query.contains('\n')
+        {
+            return Some((
+                Menu::Sessions,
+                self.search
+                    .borrow_mut()
+                    .sessions(&self.sessions, query, &self.session_id),
+            ));
+        }
         self.search.borrow_mut().choices(
             &self.editor.text,
             &self.models,
@@ -194,10 +208,12 @@ fn action(
     let session = session.to_owned();
     let response_id = body["responseId"].as_str().map(str::to_owned);
     tokio::spawn(async move {
-        let result = rpc
-            .call(&method, body)
-            .await
-            .map_err(|error| error.to_string());
+        let result = if method == "ListSessions" {
+            rpc.list_sessions().await
+        } else {
+            rpc.call(&method, body).await
+        }
+        .map_err(|error| error.to_string());
         let _ = tx
             .send(Update::Action {
                 session,
@@ -226,6 +242,7 @@ pub async fn run(
     };
     let (tx, mut rx) = mpsc::channel(128);
     let mut app = App {
+        session_id: session.clone(),
         theme: Theme::load(),
         layout,
         workspace: display_workspace(status["workspace"].as_str().unwrap_or_default()),
@@ -287,6 +304,8 @@ pub async fn run(
                                 stream.abort();
                                 session =
                                     value["sessionId"].as_str().unwrap_or_default().to_owned();
+                                app.session_id = session.clone();
+                                app.sessions_loading = false;
                                 app.transcript = Transcript::default();
                                 app.transcript.tail();
                                 app.seen.clear();
@@ -328,16 +347,9 @@ pub async fn run(
                                 app.notify("Model settings saved · apply to the next turn");
                             }
                             if method == "ListSessions" {
-                                for item in value["sessions"].as_array().into_iter().flatten() {
-                                    app.transcript.append(
-                                        "session",
-                                        &format!(
-                                            "{}  {}",
-                                            item["sessionId"].as_str().unwrap_or_default(),
-                                            item["title"].as_str().unwrap_or_default()
-                                        ),
-                                    );
-                                }
+                                app.sessions_loading = false;
+                                app.sessions =
+                                    value["sessions"].as_array().cloned().unwrap_or_default();
                             }
                             if let Some(status) = value["status"].as_str() {
                                 app.status = status.to_owned();
@@ -349,6 +361,10 @@ pub async fn run(
                             }
                             if method == "ListModels" {
                                 app.models_loading = false;
+                            }
+                            if method == "ListSessions" {
+                                app.sessions_loading = false;
+                                app.sessions_error = true;
                             }
                             app.warn(&method, error);
                             app.notice.clear();
@@ -426,6 +442,15 @@ pub async fn run(
         {
             app.models_loading = true;
             action(&rpc, &session, "ListModels", json!({}), &tx, None);
+        }
+        if app.editor.text.starts_with("/resume ")
+            && !old_text.starts_with("/resume ")
+            && !app.sessions_loading
+        {
+            app.sessions.clear();
+            app.sessions_loading = true;
+            app.sessions_error = false;
+            action(&rpc, &session, "ListSessions", json!({}), &tx, None);
         }
     }
     stream.abort();
@@ -558,6 +583,11 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
     }
     let (command, argument) = text.split_once(' ').unwrap_or((&text, ""));
     match command {
+        "/sessions" | "/resume" if argument.trim().is_empty() => {
+            app.editor.replace("/resume ".into());
+            app.menu_dismissed = false;
+            return;
+        }
         "/theme" | "/model" | "/effort" if argument.trim().is_empty() => {
             app.editor.replace(format!("{command} "));
             app.menu_dismissed = false;
@@ -624,14 +654,6 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
         "/quit" | "/exit" => app.quit = true,
         "/cancel" => action(rpc, session, "CancelTurn", json!({}), tx, None),
         "/new" => action(rpc, session, "CreateSession", json!({}), tx, None),
-        "/sessions" => action(
-            rpc,
-            session,
-            "ListSessions",
-            json!({"limit": 200}),
-            tx,
-            None,
-        ),
         "/help" => app.transcript.append(
             "help",
             concat!(
@@ -640,7 +662,7 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
                 "Esc/Ctrl+C cancel turn · Ctrl+Q quit\n",
                 "Approval · ↑↓ choose · Enter confirm · y allow once · n/Esc reject\n",
                 "Click a tool block to expand/collapse, or hover and press Ctrl+O.\n",
-                "/new · /sessions · /resume SESSION_ID · /cancel · /help · /quit\n",
+                "/new · /resume [title or ID] · /sessions · /cancel · /help · /quit\n",
                 "/model · /effort · /theme open searchable selectors\n",
                 "/title generates a title · /title TEXT renames the session\n",
                 "F2 view warnings · Esc close warnings · Ctrl+O toggle hovered tool\n",
@@ -657,7 +679,7 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
                     "sessionId": text.trim_start_matches("/resume ").trim(), "limit": 1
                 }),
                 tx,
-                None,
+                Some(text.clone()),
             );
         }
         _ => {

@@ -121,7 +121,7 @@ async fn main() -> Result<()> {
         }
         Command::New => println!("{}", session(&rpc, None).await?),
         Command::Sessions => {
-            let sessions = rpc.call("ListSessions", json!({"limit": 200})).await?;
+            let sessions = rpc.list_sessions().await?;
             println!("{}", serde_json::to_string_pretty(&sessions)?);
         }
         Command::Tui => {

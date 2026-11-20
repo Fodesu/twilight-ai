@@ -53,6 +53,16 @@ func DefaultPath() (string, error) {
 	if path := os.Getenv("TWILIGHT_AGENT_CONFIG"); path != "" {
 		return path, nil
 	}
+	dir, err := DefaultDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "config.json"), nil
+}
+
+// DefaultDir keeps configuration and local sessions in the same XDG location
+// on every supported operating system.
+func DefaultDir() (string, error) {
 	root := os.Getenv("XDG_CONFIG_HOME")
 	if root == "" {
 		home, err := os.UserHomeDir()
@@ -61,7 +71,7 @@ func DefaultPath() (string, error) {
 		}
 		root = filepath.Join(home, ".config")
 	}
-	return filepath.Join(root, "twilight", "config.json"), nil
+	return filepath.Join(root, "twilight"), nil
 }
 
 // Load permits an absent default configuration. An explicit path must exist.

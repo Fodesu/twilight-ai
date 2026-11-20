@@ -1303,3 +1303,91 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
         }
     }
 }
+
+#[tokio::test]
+async fn resume_selector_searches_saved_titles_and_ids_and_preserves_history_until_selection() {
+    let rpc = Rpc::new("http://127.0.0.1:1".into()).unwrap();
+    let (tx, mut rx) = mpsc::channel(8);
+    let mut app = App {
+        session_id: "current-session".into(),
+        sessions: vec![
+            json!({"sessionId":"current-session", "title":"当前会话"}),
+            json!({"sessionId":"parser-123", "title":"Improve parser recovery"}),
+            json!({"sessionId":"unicode-456", "title":"优化输入框光标"}),
+        ],
+        ..App::default()
+    };
+    app.transcript
+        .append("agent", "Keep the current conversation");
+    for (query, expected) in [
+        ("/resume prsr", "parser-123"),
+        ("/resume UNICODE", "unicode-456"),
+        ("/resume 光标", "unicode-456"),
+        ("/resume current-session", "current-session"),
+    ] {
+        app.editor.replace(query.into());
+        app.menu_state.select(Some(0));
+        let (menu, items) = app.menu().unwrap();
+        assert_eq!(menu, Menu::Sessions);
+        assert_eq!(items[0].value, expected, "{query}");
+        assert_eq!(items[0].current, expected == "current-session");
+        input::handle_key(&mut app, KeyCode::Tab.into(), &rpc, "current-session", &tx);
+        assert_eq!(app.editor.text, format!("/resume {expected}"));
+    }
+    app.editor.replace("/resume ".into());
+    for theme in Theme::ALL {
+        app.theme = theme;
+        let screen = render(&mut app, 120, 30);
+        assert!(screen.contains("Resume session") && screen.contains("Improve parser recovery"));
+        assert!(screen.contains("Keep the current conversation"));
+        for (width, height) in [(80, 24), (40, 12), (10, 5), (1, 1)] {
+            render(&mut app, width, height);
+        }
+    }
+    app.menu_state.select(Some(0));
+    input::handle_key(&mut app, KeyCode::Down.into(), &rpc, "current-session", &tx);
+    assert_eq!(app.menu_state.selected(), Some(1));
+    input::handle_key(&mut app, KeyCode::Esc.into(), &rpc, "current-session", &tx);
+    assert!(app.menu().is_none());
+    assert!(rx.try_recv().is_err());
+    assert!(render(&mut app, 120, 30).contains("Keep the current conversation"));
+
+    app.menu_dismissed = false;
+    input::handle_key(
+        &mut app,
+        KeyCode::Enter.into(),
+        &rpc,
+        "current-session",
+        &tx,
+    );
+    let update = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    match update {
+        Update::Action {
+            method,
+            session,
+            draft,
+            ..
+        } => {
+            assert_eq!(method, "GetTranscript");
+            assert_eq!(session, "current-session");
+            assert_eq!(draft.as_deref(), Some("/resume parser-123"));
+        }
+        _ => panic!("expected a session resume request"),
+    }
+    for command in ["/resume", "/sessions"] {
+        app.editor.replace(command.into());
+        submit(&mut app, &rpc, "current-session", &tx);
+        assert_eq!(app.editor.text, "/resume ");
+    }
+    app.sessions.clear();
+    app.sessions_loading = true;
+    assert!(render(&mut app, 120, 30).contains("Loading saved sessions"));
+    app.sessions_loading = false;
+    app.sessions_error = true;
+    assert!(render(&mut app, 120, 30).contains("Could not load sessions"));
+    app.sessions_error = false;
+    assert!(render(&mut app, 120, 30).contains("No saved sessions"));
+}

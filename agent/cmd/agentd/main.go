@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -50,6 +49,10 @@ func main() {
 	}
 	if c.DataDir == "" {
 		c.DataDir = defaultDataDir()
+		if err := preserveDefaultSessions(c.DataDir); err != nil {
+			slog.Error("locate existing sessions", "error", err)
+			os.Exit(1)
+		}
 	}
 	if err := c.Validate(); err != nil {
 		slog.Error("invalid configuration", "error", err)
@@ -103,12 +106,4 @@ func main() {
 		slog.Error("serve", "error", err)
 		os.Exit(1)
 	}
-}
-
-func defaultDataDir() string {
-	config, err := os.UserConfigDir()
-	if err != nil {
-		return filepath.Join(".", ".twilight-agent")
-	}
-	return filepath.Join(config, "twilight", "agent")
 }

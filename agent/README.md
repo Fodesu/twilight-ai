@@ -52,9 +52,13 @@ The listener defaults to `127.0.0.1:7337`. Use `agentd --listen` and client
 `--rpc` or `TWILIGHT_AGENT_RPC` to change it. The client connects directly,
 bypassing HTTP proxy settings. Keep the listener on a trusted local interface.
 
-The daemon stores state under the OS user configuration directory at
-`twilight/agent`. `--data-dir` or `TWILIGHT_AGENT_HOME` overrides it. A data
-directory binds to one canonical workspace when provider execution is enabled.
+The daemon automatically saves session history, tool results, approvals, titles,
+and model settings under `~/.config/twilight/session/`, or
+`$XDG_CONFIG_HOME/twilight/session/` when set. Existing default stores are
+connected through a symlink at the new path on first startup.
+`data_dir`, `--data-dir`, `TWILIGHT_AGENT_DATA_DIR`, or `TWILIGHT_AGENT_HOME`
+overrides the default. A data directory binds to one canonical workspace when
+provider execution is enabled.
 Use a separate data directory and listener for each concurrently open workspace.
 
 ### Providers
@@ -235,7 +239,9 @@ all requested tools during that invocation.
 | Ctrl+O | Expand or collapse tool details and retained output |
 | Up/Down, PgUp/PgDn, mouse wheel in warning details | Scroll warnings |
 | Esc in warning details | Close the warning panel |
-| `/new`, `/sessions`, `/resume SESSION_ID` | Create, list, resume sessions |
+| `/new` | Create a session |
+| `/resume`, `/sessions` | Search saved sessions by title or ID, newest first. Use ↑↓ and Enter to resume, Tab to complete, Esc to close |
+| `/resume SESSION_ID` | Resume a session directly |
 | `/steer MESSAGE` | Deliver input to the active turn |
 | `/cancel`, `/help`, `/quit`, `/exit` | Session and interface commands |
 

@@ -64,6 +64,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
             Menu::Models => " Choose model ",
             Menu::Effort => " Reasoning effort ",
             Menu::Themes => " Theme · live preview ",
+            Menu::Sessions => " Resume session ",
         };
         let hint = " ↑↓ navigate · Enter select · Tab complete · Esc close ";
         let block = Block::bordered()
@@ -77,6 +78,12 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
         if items.is_empty() {
             let message = if app.models_loading && kind == Menu::Models {
                 "Loading provider models…"
+            } else if kind == Menu::Sessions && app.sessions_loading {
+                "Loading saved sessions…"
+            } else if kind == Menu::Sessions && app.sessions_error {
+                "Could not load sessions. F2 for details. Reopen /resume to retry."
+            } else if kind == Menu::Sessions && app.sessions.is_empty() {
+                "No saved sessions yet."
             } else {
                 "No matches. Edit the query to see more choices."
             };

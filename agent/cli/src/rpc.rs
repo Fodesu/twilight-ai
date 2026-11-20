@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use reqwest::Client;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -49,6 +49,36 @@ impl Rpc {
             );
         }
         Ok(value)
+    }
+
+    pub async fn list_sessions(&self) -> Result<Value> {
+        let mut sessions = Vec::new();
+        let mut after = String::new();
+        loop {
+            let page = self
+                .call("ListSessions", json!({"limit": 200, "after": after}))
+                .await?;
+            sessions.extend(
+                page["sessions"]
+                    .as_array()
+                    .context("missing sessions")?
+                    .iter()
+                    .cloned(),
+            );
+            if page["hasMore"] != true {
+                break;
+            }
+            let next = page["next"].as_str().context("missing session cursor")?;
+            anyhow::ensure!(next > after.as_str(), "session cursor did not advance");
+            after = next.to_owned();
+        }
+        sessions.sort_by(|a, b| {
+            b["createdAtUnixMilli"]
+                .as_u64()
+                .cmp(&a["createdAtUnixMilli"].as_u64())
+                .then_with(|| a["sessionId"].as_str().cmp(&b["sessionId"].as_str()))
+        });
+        Ok(json!({"sessions": sessions, "next": "", "hasMore": false}))
     }
 
     pub async fn follow(
