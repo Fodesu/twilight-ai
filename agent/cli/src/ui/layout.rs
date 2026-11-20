@@ -31,7 +31,7 @@ impl ScreenLayout {
         config: TuiConfig,
         input_lines: usize,
         menu_items: Option<usize>,
-        approval_pending: bool,
+        approval_height: u16,
     ) -> Self {
         let area = screen.inner(Margin::new(u16::from(screen.width > 50), 0));
         let status_height = area.height.min(2);
@@ -55,9 +55,13 @@ impl ScreenLayout {
             .min(area.height.saturating_sub(8));
         let rows = Layout::vertical([
             Constraint::Min(0),
-            Constraint::Length(if approval_pending { 5 } else { 0 }),
+            Constraint::Length(approval_height.min(body.height)),
             Constraint::Length(menu_height),
-            Constraint::Length((input_lines.clamp(1, 5) as u16 + 2).min(body.height)),
+            Constraint::Length(if approval_height > 0 {
+                0
+            } else {
+                (input_lines.clamp(1, 5) as u16 + 2).min(body.height)
+            }),
         ])
         .split(body);
         let warning_width = area.width.min(90);

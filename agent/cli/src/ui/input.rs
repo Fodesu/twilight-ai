@@ -19,6 +19,20 @@ pub(super) fn handle_key(
         if key.code == KeyCode::Char('q') && control {
             app.quit = true;
         }
+    } else if !app.approvals.is_empty() {
+        app.approval_pane
+            .sync(app.approvals.first(), &app.transcript);
+        match key.code {
+            KeyCode::Char('q') if control => app.quit = true,
+            KeyCode::Char('c') if control => {
+                action(rpc, session, "CancelTurn", json!({}), tx, None)
+            }
+            _ => {
+                if let Some(approved) = app.approval_pane.handle_key(key) {
+                    respond_to_approval(app, approved, rpc, session, tx);
+                }
+            }
+        }
     } else if !menu_key(app, key, rpc, session, tx) {
         match key.code {
             KeyCode::Char('q') if control => app.quit = true,
@@ -47,17 +61,6 @@ pub(super) fn handle_key(
                         .get(app.history_index)
                         .cloned()
                         .unwrap_or_else(|| app.draft.clone()),
-                );
-            }
-            KeyCode::Char('y' | 'n') if !app.approvals.is_empty() && app.editor.text.is_empty() => {
-                let approval = &app.approvals[0];
-                action(
-                    rpc,
-                    session,
-                    "RespondToTool",
-                    json!({"responseId":approval["id"],"approved":key.code==KeyCode::Char('y')}),
-                    tx,
-                    None,
                 );
             }
             KeyCode::PageUp => app.transcript.move_by(-20),
@@ -148,7 +151,13 @@ pub(super) fn menu_key(
     true
 }
 
-pub(super) fn handle_mouse(app: &mut App, event: MouseEvent) {
+pub(super) fn handle_mouse(
+    app: &mut App,
+    event: MouseEvent,
+    rpc: &Rpc,
+    session: &str,
+    tx: &mpsc::Sender<Update>,
+) {
     let point = (event.column, event.row).into();
     let hover_changed = app.tool_interaction.move_pointer(point);
     if app.warnings.open {
@@ -160,6 +169,16 @@ pub(super) fn handle_mouse(app: &mut App, event: MouseEvent) {
             _ => return,
         }
         app.dirty = true;
+        return;
+    }
+    if !app.approvals.is_empty() {
+        app.approval_pane
+            .sync(app.approvals.first(), &app.transcript);
+        let (changed, decision) = app.approval_pane.handle_mouse(event);
+        app.dirty |= changed;
+        if let Some(approved) = decision {
+            respond_to_approval(app, approved, rpc, session, tx);
+        }
         return;
     }
     app.dirty |= hover_changed;
@@ -180,4 +199,25 @@ pub(super) fn handle_mouse(app: &mut App, event: MouseEvent) {
         }
         _ => {}
     }
+}
+
+fn respond_to_approval(
+    app: &mut App,
+    approved: bool,
+    rpc: &Rpc,
+    session: &str,
+    tx: &mpsc::Sender<Update>,
+) {
+    let Some(approval) = app.approvals.first() else {
+        return;
+    };
+    app.approval_pane.submitted = true;
+    action(
+        rpc,
+        session,
+        "RespondToTool",
+        json!({"responseId": approval["id"], "approved": approved}),
+        tx,
+        None,
+    );
 }

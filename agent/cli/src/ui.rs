@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
+mod approval;
 mod editor;
 #[cfg(test)]
 mod features;
@@ -60,6 +61,7 @@ struct App {
     status: String,
     running: bool,
     approvals: Vec<Value>,
+    approval_pane: approval::ApprovalPane,
     progress_sequences: HashMap<String, (u64, u64)>,
     dirty: bool,
     offset: usize,
@@ -78,7 +80,7 @@ impl App {
         let hint = if !self.notice.is_empty() {
             self.notice.as_str()
         } else if !self.approvals.is_empty() {
-            "Approval required · y allow · n reject"
+            "Approval required · ↑↓ choose · Enter confirm · Esc reject"
         } else if self.sending {
             "Sending… · Esc cancel"
         } else if self.status == "reconnecting" {
@@ -119,7 +121,7 @@ impl App {
         }
     }
     fn menu(&self) -> Option<(Menu, Vec<commands::Choice>)> {
-        if self.menu_dismissed {
+        if self.menu_dismissed || !self.approvals.is_empty() {
             return None;
         }
         self.search.borrow_mut().choices(
@@ -153,6 +155,7 @@ enum Update {
         method: String,
         result: Result<Value, String>,
         draft: Option<String>,
+        response_id: Option<String>,
     },
 }
 
@@ -187,6 +190,7 @@ fn action(
     let tx = tx.clone();
     let method = method.to_owned();
     let session = session.to_owned();
+    let response_id = body["responseId"].as_str().map(str::to_owned);
     tokio::spawn(async move {
         let result = rpc
             .call(&method, body)
@@ -198,6 +202,7 @@ fn action(
                 method,
                 result,
                 draft,
+                response_id,
             })
             .await;
     });
@@ -266,6 +271,7 @@ pub async fn run(
                     method,
                     result,
                     draft,
+                    response_id,
                 } => {
                     if source != session && method != "ListModels" {
                         continue;
@@ -284,6 +290,7 @@ pub async fn run(
                                 app.seen.clear();
                                 app.offset = 0;
                                 app.approvals.clear();
+                                app.approval_pane = approval::ApprovalPane::default();
                                 app.history.clear();
                                 app.history_index = 0;
                                 app.draft.clear();
@@ -335,6 +342,9 @@ pub async fn run(
                             }
                         }
                         Err(error) => {
+                            if let Some(id) = response_id {
+                                app.approval_pane.retry(&id);
+                            }
                             if method == "ListModels" {
                                 app.models_loading = false;
                             }
@@ -379,11 +389,11 @@ pub async fn run(
         let old_text = app.editor.text.clone();
         match event::read()? {
             Event::Resize(_, _) => app.dirty = true,
-            Event::Paste(text) if !app.warnings.open => {
+            Event::Paste(text) if !app.warnings.open && app.approvals.is_empty() => {
                 app.editor.insert(&text);
                 app.dirty = true;
             }
-            Event::Mouse(mouse) => input::handle_mouse(&mut app, mouse),
+            Event::Mouse(mouse) => input::handle_mouse(&mut app, mouse, &rpc, &session, &tx),
             Event::Key(key)
                 if key.kind == KeyEventKind::Press || key.kind == KeyEventKind::Repeat =>
             {
@@ -512,6 +522,8 @@ fn apply(app: &mut App, value: Value) {
     }
     app.offset = value["nextOffset"].as_u64().unwrap_or(0) as usize;
     app.approvals = value["responses"].as_array().cloned().unwrap_or_default();
+    app.approval_pane
+        .sync(app.approvals.first(), &app.transcript);
     for approval in &app.approvals {
         app.transcript
             .tool_approval(approval["callId"].as_str().unwrap_or_default());
@@ -611,7 +623,8 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
             concat!(
                 "Enter send · Alt+Enter newline · Ctrl+P/N input history\n",
                 "PgUp/PgDn or mouse wheel scroll · Ctrl+End follow\n",
-                "Esc/Ctrl+C cancel turn · Ctrl+Q quit · y/n approve/reject\n",
+                "Esc/Ctrl+C cancel turn · Ctrl+Q quit\n",
+                "Approval · ↑↓ choose · Enter confirm · y allow once · n/Esc reject\n",
                 "Click Show more / Hide, or hover a tool and press Ctrl+O.\n",
                 "/new · /sessions · /resume SESSION_ID · /cancel · /help · /quit\n",
                 "/model · /effort · /theme open searchable selectors\n",

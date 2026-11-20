@@ -1,6 +1,20 @@
 //! Tool identity, execution outcome and local disclosure are independent of layout.
 use serde_json::Value;
 
+pub struct ApprovalDetails {
+    pub question: &'static str,
+    pub lines: Vec<String>,
+}
+
+impl Default for ApprovalDetails {
+    fn default() -> Self {
+        Self {
+            question: "Would you like to allow this tool?",
+            lines: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum State {
     #[default]
@@ -90,6 +104,31 @@ impl Call {
             _ => self.name.clone(),
         };
         clean(&summary)
+    }
+
+    pub fn approval_details(&self) -> ApprovalDetails {
+        match self.name.as_str() {
+            "shell" => ApprovalDetails {
+                question: "Would you like to run the following command?",
+                lines: clean(self.argument("command"))
+                    .split('\n')
+                    .enumerate()
+                    .map(|(index, line)| format!("{} {line}", if index == 0 { "$" } else { " " }))
+                    .collect(),
+            },
+            "edit_file" => {
+                let mut lines = vec![self.summary(), String::new()];
+                lines.extend(self.details());
+                ApprovalDetails {
+                    question: "Would you like to make the following changes?",
+                    lines,
+                }
+            }
+            _ => ApprovalDetails {
+                lines: vec![self.summary(), clean(&self.input.to_string())],
+                ..ApprovalDetails::default()
+            },
+        }
     }
 
     fn suffix(&self) -> String {

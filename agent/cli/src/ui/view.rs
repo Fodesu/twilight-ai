@@ -12,12 +12,19 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     let palette = app.visible_theme().palette();
     frame.render_widget(Block::default().style(palette.base()), frame.area());
     let menu = app.menu();
+    app.approval_pane
+        .sync(app.approvals.first(), &app.transcript);
+    let approval_height = if app.approvals.is_empty() {
+        0
+    } else {
+        app.approval_pane.desired_height(frame.area())
+    };
     let regions = ScreenLayout::new(
         frame.area(),
         app.layout,
         app.editor.text.split('\n').count(),
         menu.as_ref().map(|(_, items)| items.len()),
-        !app.approvals.is_empty(),
+        approval_height,
     );
     let content = regions.transcript;
     app.tool_interaction.regions.clear();
@@ -46,23 +53,9 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
         let hovered = app.tool_interaction.hovered().map(str::to_owned);
         frame.render_widget(viewport.with_hover(hovered), content);
     }
-    if let Some(approval) = app.approvals.first() {
-        frame.render_widget(
-            Paragraph::new(
-                app.transcript
-                    .approval_summary(approval["callId"].as_str().unwrap_or_default()),
-            )
-            .wrap(Wrap { trim: false })
-            .style(Style::new().fg(palette.text).bg(palette.panel))
-            .block(
-                Block::bordered()
-                    .border_type(BorderType::Rounded)
-                    .border_style(Style::new().fg(palette.warning))
-                    .title(" Approval required ".fg(palette.warning).bold())
-                    .title_bottom(" y allow · n reject · empty input ".fg(palette.muted)),
-            ),
-            regions.approval,
-        );
+    if !app.approvals.is_empty() {
+        app.approval_pane
+            .draw(frame, regions.approval, palette, app.approvals.len());
     }
     if let Some((kind, items)) = menu
         && regions.menu.height > 0
@@ -155,7 +148,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
         )),
         inner,
     );
-    if inner.width > 0 && inner.height > 0 && !app.warnings.open {
+    if inner.width > 0 && inner.height > 0 && !app.warnings.open && app.approvals.is_empty() {
         frame.set_cursor_position((
             inner.x + (column - x_scroll) as u16,
             inner.y + (row - y_scroll) as u16,

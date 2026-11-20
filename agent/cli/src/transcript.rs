@@ -9,6 +9,7 @@ mod markdown;
 mod tool;
 mod view;
 use serde_json::Value;
+pub use tool::ApprovalDetails;
 use tool::{Activity, Call, State};
 pub use view::ToolRegion;
 
@@ -226,13 +227,20 @@ impl Transcript {
         }
     }
 
-    pub fn approval_summary(&self, id: &str) -> String {
+    pub fn approval_details(&self, id: &str, payload: &Value) -> ApprovalDetails {
         self.tools
             .get(id)
             .and_then(|index| self.entries[*index].tool.as_ref())
             .and_then(|activity| activity.calls.iter().find(|call| call.id == id))
-            .map(Call::summary)
-            .unwrap_or_else(|| "Tool execution requires your approval".into())
+            .map(Call::approval_details)
+            .unwrap_or_else(|| ApprovalDetails {
+                lines: serde_json::to_string_pretty(payload)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::to_owned)
+                    .collect(),
+                ..ApprovalDetails::default()
+            })
     }
 
     pub fn finish_tools(&mut self) {

@@ -16,6 +16,209 @@ fn render(app: &mut App, width: u16, height: u16) -> String {
         .join("\n")
 }
 
+#[tokio::test]
+async fn approval_list_owns_focus_preserves_drafts_and_scrolls_details_across_themes() {
+    let rpc = Rpc::new("http://127.0.0.1:1".into()).unwrap();
+    let (tx, mut rx) = mpsc::channel(8);
+    let command = (0..30)
+        .map(|line| format!("echo '命令 {line} 👩‍💻'"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for theme in Theme::ALL {
+        let mut app = App {
+            theme,
+            ..App::default()
+        };
+        app.editor.replace("/model my draft".into());
+        apply(
+            &mut app,
+            json!({"type":"snapshot", "status":"approval", "entries":[
+            {"kind":"assistant", "id":"calls", "calls":[
+                {"CallID":"shell", "Name":"shell", "Input":{"command":command}},
+                {"CallID":"edit", "Name":"edit_file", "Input":{"path":"你好.rs", "old":"before", "new":"after"}}
+            ]}
+        ], "responses":[{"id":"a", "callId":"shell"}, {"id":"b", "callId":"edit"}]}),
+        );
+        for (width, height) in [(120, 40), (40, 14), (10, 5), (1, 1), (80, 24)] {
+            let screen = render(&mut app, width, height);
+            if width >= 80 {
+                assert!(screen.contains("Would you like to run the following command?"));
+                assert!(screen.contains("2 pending"));
+                assert!(screen.contains("› 1. Yes, allow once (y)"));
+                let allow = screen
+                    .lines()
+                    .position(|line| line.contains("1. Yes"))
+                    .unwrap();
+                let reject = screen
+                    .lines()
+                    .position(|line| line.contains("2. No"))
+                    .unwrap();
+                assert_eq!(reject, allow + 1);
+                assert!(!screen.contains("Choose model") && !screen.contains("/model my draft"));
+            }
+        }
+        input::handle_key(&mut app, KeyCode::End.into(), &rpc, "fixture", &tx);
+        let bottom = render(&mut app, 80, 24);
+        assert!(bottom.contains("29"), "{bottom}");
+        input::handle_key(&mut app, KeyCode::Home.into(), &rpc, "fixture", &tx);
+        let top = render(&mut app, 80, 24);
+        let first = top.lines().find(|line| line.contains("$ echo '")).unwrap();
+        assert!(first.contains(" 0 "), "{top}");
+        let scroll = app.transcript.scroll;
+        input::handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: 10,
+                row: 12,
+                modifiers: KeyModifiers::NONE,
+            },
+            &rpc,
+            "fixture",
+            &tx,
+        );
+        assert_ne!(render(&mut app, 80, 24), top);
+        assert_eq!(app.transcript.scroll, scroll);
+        input::handle_key(&mut app, KeyCode::Down.into(), &rpc, "fixture", &tx);
+        assert!(render(&mut app, 80, 24).contains("› 2. No, reject"));
+        assert_eq!(app.transcript.scroll, scroll);
+        app.approval_pane
+            .sync(app.approvals.first(), &app.transcript);
+        assert!(render(&mut app, 80, 24).contains("› 2. No, reject"));
+        for code in [KeyCode::Char('x'), KeyCode::Backspace] {
+            input::handle_key(&mut app, code.into(), &rpc, "fixture", &tx);
+        }
+        assert_eq!(app.editor.text, "/model my draft");
+        assert!(rx.try_recv().is_err());
+        app.warn("fixture", "A warning");
+        app.warnings.open = true;
+        input::handle_key(&mut app, KeyCode::Char('y').into(), &rpc, "fixture", &tx);
+        assert!(!app.approval_pane.submitted);
+        assert!(rx.try_recv().is_err());
+        app.warnings.open = false;
+        app.approvals.remove(0);
+        let edit = render(&mut app, 80, 24);
+        assert!(edit.contains("Would you like to make the following changes?"));
+        assert!(edit.contains("- before") && edit.contains("+ after"));
+        assert!(edit.contains("› 1. Yes, allow once"));
+        app.approvals.clear();
+        let restored = render(&mut app, 80, 24);
+        assert!(restored.contains("/model my draft") && restored.contains("Choose model"));
+    }
+}
+
+#[tokio::test]
+async fn approval_choices_route_explicit_rpc_decisions_and_block_duplicate_submissions() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    for (keys, mouse_choice, approved) in [
+        (vec![KeyCode::Enter], None, true),
+        (vec![KeyCode::Down, KeyCode::Enter], None, false),
+        (vec![KeyCode::Down, KeyCode::Up, KeyCode::Enter], None, true),
+        (vec![KeyCode::Char('y')], None, true),
+        (vec![KeyCode::Char('n')], None, false),
+        (vec![KeyCode::Char('1')], None, true),
+        (vec![KeyCode::Char('2')], None, false),
+        (vec![KeyCode::Esc], None, false),
+        (vec![KeyCode::Tab, KeyCode::Enter], None, false),
+        (vec![], Some("1. Yes"), true),
+        (vec![], Some("2. No"), false),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let rpc = Rpc::new(format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let fixture = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            let (header_end, length) = loop {
+                let mut buffer = [0; 4096];
+                let size = stream.read(&mut buffer).unwrap();
+                assert!(size > 0);
+                bytes.extend_from_slice(&buffer[..size]);
+                if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+                    let header = String::from_utf8_lossy(&bytes[..end]);
+                    assert!(header.contains("/RespondToTool"));
+                    let length = header
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap();
+                    break (end + 4, length);
+                }
+            };
+            while bytes.len() < header_end + length {
+                let mut buffer = [0; 4096];
+                let size = stream.read(&mut buffer).unwrap();
+                assert!(size > 0);
+                bytes.extend_from_slice(&buffer[..size]);
+            }
+            let body: Value =
+                serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap();
+            let response = r#"{"status":"accepted"}"#;
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", response.len(), response).unwrap();
+            body
+        });
+        let mut app = App::default();
+        app.editor.replace("Keep this draft".into());
+        app.transcript
+            .tool_call("shell", "shell", json!({"command":"echo approved"}));
+        app.approvals = vec![json!({"id":"approval", "callId":"shell"})];
+        let screen = render(&mut app, 100, 24);
+        let (tx, mut rx) = mpsc::channel(8);
+        for code in keys {
+            input::handle_key(&mut app, code.into(), &rpc, "fixture", &tx);
+        }
+        if let Some(label) = mouse_choice {
+            let row = screen
+                .lines()
+                .position(|line| line.contains(label))
+                .unwrap() as u16;
+            for kind in [
+                MouseEventKind::Moved,
+                MouseEventKind::Down(MouseButton::Left),
+            ] {
+                input::handle_mouse(
+                    &mut app,
+                    MouseEvent {
+                        kind,
+                        column: 12,
+                        row,
+                        modifiers: KeyModifiers::NONE,
+                    },
+                    &rpc,
+                    "fixture",
+                    &tx,
+                );
+            }
+        }
+        assert!(app.approval_pane.submitted);
+        input::handle_key(&mut app, KeyCode::Enter.into(), &rpc, "fixture", &tx);
+        let update = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(update, Update::Action { method, response_id: Some(id), result: Ok(_), .. } if method == "RespondToTool" && id == "approval")
+        );
+        assert_eq!(
+            fixture.join().unwrap(),
+            json!({"sessionId":"fixture", "responseId":"approval", "approved":approved})
+        );
+        assert!(rx.try_recv().is_err());
+        assert_eq!(app.editor.text, "Keep this draft");
+        app.approval_pane.retry("old-approval");
+        assert!(app.approval_pane.submitted);
+        app.approval_pane.retry("approval");
+        assert!(!app.approval_pane.submitted);
+    }
+}
+
 #[test]
 fn messages_use_visual_hierarchy_without_conversation_role_titles() {
     for theme in Theme::ALL {
@@ -837,6 +1040,9 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
                 row: region.body.y,
                 modifiers: KeyModifiers::NONE,
             },
+            &rpc,
+            "session",
+            &tx,
         );
         input::handle_key(
             &mut app,
@@ -870,6 +1076,9 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
                 row: control.y,
                 modifiers: KeyModifiers::NONE,
             },
+            &rpc,
+            "session",
+            &tx,
         );
         assert_eq!(render(&mut app, 100, 40), compact);
         let control = app
@@ -888,6 +1097,9 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
                 row: control.y,
                 modifiers: KeyModifiers::NONE,
             },
+            &rpc,
+            "session",
+            &tx,
         );
         assert!(render(&mut app, 100, 40).contains("READ_SECRET"));
         // Pointer motion within the same tool does not schedule another frame.
@@ -907,6 +1119,9 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
                 row: region.y,
                 modifiers: KeyModifiers::NONE,
             },
+            &rpc,
+            "session",
+            &tx,
         );
         assert!(!app.dirty);
         input::handle_mouse(
@@ -917,6 +1132,9 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
                 row: 39,
                 modifiers: KeyModifiers::NONE,
             },
+            &rpc,
+            "session",
+            &tx,
         );
         input::handle_key(
             &mut app,
@@ -936,6 +1154,9 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
                 row: control.y,
                 modifiers: KeyModifiers::NONE,
             },
+            &rpc,
+            "session",
+            &tx,
         );
         app.warnings.open = false;
         assert!(render(&mut app, 100, 40).contains("READ_SECRET"));
