@@ -19,6 +19,12 @@ pub(super) fn handle_key(
         if key.code == KeyCode::Char('q') && control {
             app.quit = true;
         }
+    } else if app.selecting_session {
+        if key.code == KeyCode::Esc || control && matches!(key.code, KeyCode::Char('q' | 'c')) {
+            app.quit = true;
+        } else if !menu_key(app, key, rpc, session, tx) {
+            app.editor.handle_key(key);
+        }
     } else if !app.approvals.is_empty() {
         app.approval_pane
             .sync(app.approvals.first(), &app.transcript);
@@ -140,7 +146,11 @@ pub(super) fn menu_key(
                         Menu::Sessions => "resume",
                         _ => "theme",
                     };
-                    app.editor.replace(format!("/{command} {}", item.value));
+                    if menu == Menu::Sessions && app.selecting_session && key.code == KeyCode::Tab {
+                        app.editor.replace(item.value.clone());
+                    } else {
+                        app.editor.replace(format!("/{command} {}", item.value));
+                    }
                     if key.code == KeyCode::Enter {
                         submit(app, rpc, session, tx);
                     }

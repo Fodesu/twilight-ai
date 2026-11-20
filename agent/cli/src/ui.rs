@@ -34,6 +34,12 @@ use warnings::Warnings;
 const PROVIDER_WARNING: &str =
     "Configure a model with twilight-agent login --model MODEL_ID, then restart agentd";
 
+pub enum Start {
+    New,
+    Session(String),
+    ResumePicker,
+}
+
 #[derive(Default)]
 struct App {
     theme: Theme,
@@ -43,6 +49,7 @@ struct App {
     models: Vec<Value>,
     models_loading: bool,
     session_id: String,
+    selecting_session: bool,
     sessions: Vec<Value>,
     sessions_loading: bool,
     sessions_error: bool,
@@ -83,7 +90,9 @@ impl App {
         self.warnings.update(source, text.as_ref());
     }
     fn status_content(&self) -> StatusContent<'_> {
-        let hint = if !self.notice.is_empty() {
+        let hint = if self.selecting_session {
+            "↑↓ choose session · Enter resume · Esc exit"
+        } else if !self.notice.is_empty() {
             self.notice.as_str()
         } else if !self.approvals.is_empty() {
             "Approval required · ↑↓ choose · Enter confirm · Esc reject"
@@ -98,7 +107,9 @@ impl App {
         } else {
             "/ commands · Ctrl+O hovered tool · Alt↵ newline · CtrlQ quit"
         };
-        let title = if !self.title.is_empty() {
+        let title = if self.selecting_session {
+            "Resume session"
+        } else if !self.title.is_empty() {
             self.title.as_str()
         } else if !self.title_preview.is_empty() {
             self.title_preview.as_str()
@@ -130,7 +141,12 @@ impl App {
         if self.menu_dismissed || !self.approvals.is_empty() {
             return None;
         }
-        if let Some(query) = self.editor.text.strip_prefix("/resume ")
+        let session_query = if self.selecting_session {
+            Some(self.editor.text.as_str())
+        } else {
+            self.editor.text.strip_prefix("/resume ")
+        };
+        if let Some(query) = session_query
             && !query.contains('\n')
         {
             return Some((
@@ -229,13 +245,15 @@ fn action(
 pub async fn run(
     terminal: &mut DefaultTerminal,
     rpc: Rpc,
-    session: Option<String>,
+    start: Start,
     layout: TuiConfig,
 ) -> Result<()> {
     let status = rpc.call("GetStatus", json!({})).await?;
-    let mut session = match session {
-        Some(id) => id,
-        None => rpc.call("CreateSession", json!({})).await?["sessionId"]
+    let selecting_session = matches!(start, Start::ResumePicker);
+    let mut session = match start {
+        Start::Session(id) => id,
+        Start::ResumePicker => String::new(),
+        Start::New => rpc.call("CreateSession", json!({})).await?["sessionId"]
             .as_str()
             .context("server returned no sessionId")?
             .to_owned(),
@@ -243,12 +261,16 @@ pub async fn run(
     let (tx, mut rx) = mpsc::channel(128);
     let mut app = App {
         session_id: session.clone(),
+        selecting_session,
         theme: Theme::load(),
         layout,
         workspace: display_workspace(status["workspace"].as_str().unwrap_or_default()),
-        settings: rpc
-            .call("GetSessionSettings", json!({"sessionId":session}))
-            .await?,
+        settings: if selecting_session {
+            json!({})
+        } else {
+            rpc.call("GetSessionSettings", json!({"sessionId":session}))
+                .await?
+        },
         menu_state: ListState::default().with_selected(Some(0)),
         status: if status["providerConfigured"] == true {
             "Connecting…".into()
@@ -261,7 +283,13 @@ pub async fn run(
     if status["providerConfigured"] != true {
         app.warn("provider", PROVIDER_WARNING);
     }
-    let mut stream = watch(rpc.clone(), session.clone(), tx.clone());
+    let mut stream = if app.selecting_session {
+        app.sessions_loading = true;
+        action(&rpc, &session, "ListSessions", json!({}), &tx, None);
+        None
+    } else {
+        Some(watch(rpc.clone(), session.clone(), tx.clone()))
+    };
     app.transcript.tail();
     let _input_modes = terminal::InputModes::enter()?;
     while !app.quit {
@@ -301,10 +329,13 @@ pub async fn run(
                     match result {
                         Ok(value) => {
                             if method == "CreateSession" || method == "GetTranscript" {
-                                stream.abort();
+                                if let Some(stream) = stream.take() {
+                                    stream.abort();
+                                }
                                 session =
                                     value["sessionId"].as_str().unwrap_or_default().to_owned();
                                 app.session_id = session.clone();
+                                app.selecting_session = false;
                                 app.sessions_loading = false;
                                 app.transcript = Transcript::default();
                                 app.transcript.tail();
@@ -324,7 +355,7 @@ pub async fn run(
                                 app.title_requested = false;
                                 app.warnings = Warnings::default();
                                 app.notice.clear();
-                                stream = watch(rpc.clone(), session.clone(), tx.clone());
+                                stream = Some(watch(rpc.clone(), session.clone(), tx.clone()));
                             }
                             if method == "ListModels" {
                                 app.models_loading = false;
@@ -372,7 +403,11 @@ pub async fn run(
                             if let Some(draft) = draft
                                 && app.editor.text.is_empty()
                             {
-                                app.editor.replace(draft);
+                                app.editor.replace(if app.selecting_session {
+                                    draft.strip_prefix("/resume ").unwrap_or(&draft).to_owned()
+                                } else {
+                                    draft
+                                });
                             }
                         }
                     }
@@ -436,14 +471,16 @@ pub async fn run(
             app.menu_state = ListState::default().with_selected(Some(0));
             app.menu_dismissed = false;
         }
-        if app.editor.text.starts_with("/model")
+        if !app.selecting_session
+            && app.editor.text.starts_with("/model")
             && !old_text.starts_with("/model")
             && !app.models_loading
         {
             app.models_loading = true;
             action(&rpc, &session, "ListModels", json!({}), &tx, None);
         }
-        if app.editor.text.starts_with("/resume ")
+        if !app.selecting_session
+            && app.editor.text.starts_with("/resume ")
             && !old_text.starts_with("/resume ")
             && !app.sessions_loading
         {
@@ -453,7 +490,9 @@ pub async fn run(
             action(&rpc, &session, "ListSessions", json!({}), &tx, None);
         }
     }
-    stream.abort();
+    if let Some(stream) = stream {
+        stream.abort();
+    }
     Ok(())
 }
 

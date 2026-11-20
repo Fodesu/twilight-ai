@@ -42,6 +42,11 @@ enum Command {
     Status,
     New,
     Sessions,
+    /// Resume a saved session, or open the searchable session picker.
+    Resume {
+        #[arg(value_name = "SESSION_ID")]
+        session_id: Option<String>,
+    },
     Tui,
     /// Run a prompt and stream the answer. Reuse a session with --session.
     Run {
@@ -124,9 +129,15 @@ async fn main() -> Result<()> {
             let sessions = rpc.list_sessions().await?;
             println!("{}", serde_json::to_string_pretty(&sessions)?);
         }
-        Command::Tui => {
+        Command::Tui | Command::Resume { .. } => {
+            let start = match command {
+                Command::Resume { session_id } => session_id
+                    .or(cli.session)
+                    .map_or(ui::Start::ResumePicker, ui::Start::Session),
+                _ => cli.session.map_or(ui::Start::New, ui::Start::Session),
+            };
             let mut terminal = ratatui::init();
-            let result = ui::run(&mut terminal, rpc, cli.session, settings.tui).await;
+            let result = ui::run(&mut terminal, rpc, start, settings.tui).await;
             ratatui::restore();
             result?;
         }

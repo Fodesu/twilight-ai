@@ -186,6 +186,8 @@ configuration changes. Settings are loaded at process startup.
 agent/cli/target/release/twilight-agent status
 agent/cli/target/release/twilight-agent new
 agent/cli/target/release/twilight-agent sessions
+agent/cli/target/release/twilight-agent resume
+agent/cli/target/release/twilight-agent resume SESSION_ID
 agent/cli/target/release/twilight-agent run 'Inspect this repository'
 agent/cli/target/release/twilight-agent run 'Fix the parser and validate' --yes
 agent/cli/target/release/twilight-agent run 'Explain the parser' --json
@@ -203,6 +205,11 @@ agent/cli/target/release/twilight-agent search -p 'fn $NAME($$$ARGS) { $$$BODY }
 messages as they become durable. `--json` emits newline-delimited snapshots and
 provisional token events. Streams reconnect from the last delivered durable
 offset. Ctrl+C cancels the turn.
+
+`resume` opens the searchable session picker. Type a title or ID, use ↑↓ to
+choose, and Enter to restore the conversation and its model settings. Esc exits
+the picker. Passing `SESSION_ID`, `--session`, or `TWILIGHT_AGENT_SESSION`
+resumes that session directly.
 
 Transcript pages carry up to 4 MiB of entries, with a maximum of 1,000 entries
 per unary request and 200 per stream page. Clients continue with `nextOffset`.

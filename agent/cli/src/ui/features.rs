@@ -1391,3 +1391,60 @@ async fn resume_selector_searches_saved_titles_and_ids_and_preserves_history_unt
     app.sessions_error = false;
     assert!(render(&mut app, 120, 30).contains("No saved sessions"));
 }
+
+#[tokio::test]
+async fn startup_resume_picker_searches_without_creating_or_submitting_to_a_session() {
+    let rpc = Rpc::new("http://127.0.0.1:1".into()).unwrap();
+    let (tx, mut rx) = mpsc::channel(8);
+    let mut app = App {
+        selecting_session: true,
+        sessions: vec![json!({"sessionId":"saved-parser", "title":"Improve parser"})],
+        ..App::default()
+    };
+    for character in "prsr".chars() {
+        input::handle_key(&mut app, KeyCode::Char(character).into(), &rpc, "", &tx);
+    }
+    assert_eq!(app.menu().unwrap().1[0].value, "saved-parser");
+    assert!(rx.try_recv().is_err());
+    for theme in Theme::ALL {
+        app.theme = theme;
+        let screen = render(&mut app, 120, 30);
+        assert!(screen.contains("Resume session") && screen.contains("Improve parser"));
+        assert!(!screen.contains("What are we building?"));
+        for (width, height) in [(80, 24), (40, 12), (10, 5), (1, 1)] {
+            render(&mut app, width, height);
+        }
+    }
+    input::handle_key(&mut app, KeyCode::Tab.into(), &rpc, "", &tx);
+    assert_eq!(app.editor.text, "saved-parser");
+    assert_eq!(app.menu().unwrap().1[0].value, "saved-parser");
+    app.warn("ListSessions", "Fixture connection failure");
+    input::handle_key(&mut app, KeyCode::F(2).into(), &rpc, "", &tx);
+    assert!(render(&mut app, 120, 30).contains("Fixture connection failure"));
+    input::handle_key(&mut app, KeyCode::Esc.into(), &rpc, "", &tx);
+    assert!(!app.quit && !app.warnings.open);
+    input::handle_key(&mut app, KeyCode::Enter.into(), &rpc, "", &tx);
+    let update = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    match update {
+        Update::Action { method, draft, .. } => {
+            assert_eq!(method, "GetTranscript");
+            assert_eq!(draft.as_deref(), Some("/resume saved-parser"));
+        }
+        _ => panic!("expected a resume request"),
+    }
+    app.sessions.clear();
+    input::handle_key(&mut app, KeyCode::Enter.into(), &rpc, "", &tx);
+    assert!(rx.try_recv().is_err());
+    for key in [
+        KeyCode::Esc.into(),
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL),
+    ] {
+        app.quit = false;
+        input::handle_key(&mut app, key, &rpc, "", &tx);
+        assert!(app.quit);
+    }
+}
