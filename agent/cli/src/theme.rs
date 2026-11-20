@@ -7,6 +7,9 @@ pub enum Theme {
     #[default]
     Twilight,
     Catppuccin,
+    CatppuccinMacchiato,
+    CatppuccinFrappe,
+    CatppuccinLatte,
     TokyoNight,
     Gruvbox,
     Paper,
@@ -27,9 +30,12 @@ pub struct Palette {
 }
 
 impl Theme {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Twilight,
         Self::Catppuccin,
+        Self::CatppuccinMacchiato,
+        Self::CatppuccinFrappe,
+        Self::CatppuccinLatte,
         Self::TokyoNight,
         Self::Gruvbox,
         Self::Paper,
@@ -39,7 +45,10 @@ impl Theme {
     pub fn name(self) -> &'static str {
         match self {
             Self::Twilight => "twilight",
-            Self::Catppuccin => "catppuccin",
+            Self::Catppuccin => "catppuccin-mocha",
+            Self::CatppuccinMacchiato => "catppuccin-macchiato",
+            Self::CatppuccinFrappe => "catppuccin-frappe",
+            Self::CatppuccinLatte => "catppuccin-latte",
             Self::TokyoNight => "tokyo-night",
             Self::Gruvbox => "gruvbox",
             Self::Paper => "paper",
@@ -49,7 +58,10 @@ impl Theme {
     pub fn description(self) -> &'static str {
         match self {
             Self::Twilight => "Ink blue · lavender accents",
-            Self::Catppuccin => "Mocha · soft pastel colors",
+            Self::Catppuccin => "Catppuccin Mocha · dark",
+            Self::CatppuccinMacchiato => "Catppuccin Macchiato · dark",
+            Self::CatppuccinFrappe => "Catppuccin Frappé · dark",
+            Self::CatppuccinLatte => "Catppuccin Latte · light",
             Self::TokyoNight => "Deep navy · electric blue",
             Self::Gruvbox => "Warm charcoal · amber",
             Self::Paper => "Light background · graphite",
@@ -57,6 +69,9 @@ impl Theme {
         }
     }
     pub fn parse(name: &str) -> Option<Self> {
+        if matches!(name, "catpp" | "catppuccin") {
+            return Some(Self::Catppuccin);
+        }
         Self::ALL.into_iter().find(|theme| theme.name() == name)
     }
     pub fn palette(self) -> Palette {
@@ -66,8 +81,20 @@ impl Theme {
                 0x30344f,
             ],
             Self::Catppuccin => [
-                0x1e1e2e, 0x242438, 0xcdd6f4, 0x9399b2, 0x45475a, 0xcba6f7, 0xa6e3a1, 0xf9e2af,
-                0x45405e,
+                0x1e1e2e, 0x313244, 0xcdd6f4, 0xa6adc8, 0x585b70, 0xcba6f7, 0xa6e3a1, 0xf9e2af,
+                0x45475a,
+            ],
+            Self::CatppuccinMacchiato => [
+                0x24273a, 0x363a4f, 0xcad3f5, 0xa5adcb, 0x5b6078, 0xc6a0f6, 0xa6da95, 0xeed49f,
+                0x494d64,
+            ],
+            Self::CatppuccinFrappe => [
+                0x303446, 0x414559, 0xc6d0f5, 0xa5adce, 0x626880, 0xca9ee6, 0xa6d189, 0xe5c890,
+                0x51576d,
+            ],
+            Self::CatppuccinLatte => [
+                0xeff1f5, 0xccd0da, 0x4c4f69, 0x6c6f85, 0xacb0be, 0x8839ef, 0x40a02b, 0xdf8e1d,
+                0xbcc0cc,
             ],
             Self::TokyoNight => [
                 0x1a1b26, 0x202231, 0xc0caf5, 0x9aa5ce, 0x414868, 0x7aa2f7, 0x9ece6a, 0xe0af68,

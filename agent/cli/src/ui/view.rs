@@ -140,7 +140,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     let inner = columns[1];
     frame.render_widget(block, regions.editor);
     frame.render_widget(
-        Paragraph::new("> ").style(Style::new().fg(palette.accent).bold()),
+        Paragraph::new("❯ ").style(Style::new().fg(palette.accent).bold()),
         columns[0],
     );
     let x_scroll = column.saturating_sub(inner.width.saturating_sub(1) as usize);

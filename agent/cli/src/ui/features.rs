@@ -310,7 +310,7 @@ fn composer_uses_message_background_inline_prompt_and_padding_while_scrolling() 
                 let content_x = editor.x + 3;
                 let first_row = editor.y + 1;
                 let palette = theme.palette();
-                assert_eq!(buffer[(editor.x + 1, first_row)].symbol(), ">");
+                assert_eq!(buffer[(editor.x + 1, first_row)].symbol(), "❯");
                 assert_eq!(buffer[(editor.x + 1, first_row)].fg, palette.accent);
                 assert_eq!(buffer[(content_x, first_row)].symbol(), first_symbol);
                 for y in editor.y..editor.bottom() {
@@ -780,6 +780,46 @@ async fn slash_selectors_preview_complete_and_dismiss() {
     assert!(press(&mut app, KeyCode::Esc));
     assert_eq!(app.visible_theme(), Theme::Twilight);
     assert_eq!(app.theme, Theme::Twilight);
+
+    for (name, theme, background, accent) in [
+        ("catpp", Theme::Catppuccin, 0x1e1e2e, 0xcba6f7),
+        ("catppuccin", Theme::Catppuccin, 0x1e1e2e, 0xcba6f7),
+        ("catppuccin-mocha", Theme::Catppuccin, 0x1e1e2e, 0xcba6f7),
+        (
+            "catppuccin-macchiato",
+            Theme::CatppuccinMacchiato,
+            0x24273a,
+            0xc6a0f6,
+        ),
+        (
+            "catppuccin-frappe",
+            Theme::CatppuccinFrappe,
+            0x303446,
+            0xca9ee6,
+        ),
+        (
+            "catppuccin-latte",
+            Theme::CatppuccinLatte,
+            0xeff1f5,
+            0x8839ef,
+        ),
+    ] {
+        assert_eq!(Theme::parse(name), Some(theme));
+        assert_eq!(Theme::parse(theme.name()), Some(theme));
+        app.editor.replace(format!("/theme {name}"));
+        app.menu_dismissed = false;
+        app.menu_state.select(Some(0));
+        assert_eq!(app.visible_theme(), theme, "{name}");
+        let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
+        terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+        let rgb = |value| Color::Rgb((value >> 16) as u8, (value >> 8) as u8, value as u8);
+        assert_eq!(terminal.backend().buffer()[(0, 0)].bg, rgb(background));
+        assert_eq!(theme.palette().accent, rgb(accent));
+        assert!(press(&mut app, KeyCode::Tab));
+        assert_eq!(app.editor.text, format!("/theme {}", theme.name()));
+        assert!(press(&mut app, KeyCode::Esc));
+        assert_eq!(app.visible_theme(), Theme::Twilight);
+    }
 
     app.editor.replace("/effect".into());
     app.menu_dismissed = false;

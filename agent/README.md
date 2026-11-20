@@ -322,7 +322,10 @@ manual renames take precedence over an in-progress generation.
 
 `/theme` previews the highlighted theme across the interface. Enter applies and
 saves it. Esc restores the current theme. Available themes are `twilight`
-(default), `catppuccin`, `tokyo-night`, `gruvbox`, `paper`, and `terminal`.
+(default), `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`,
+`catppuccin-latte`, `tokyo-night`, `gruvbox`, `paper`, and `terminal`.
+The Catppuccin themes use the official palette. `/theme catpp` and
+`/theme catppuccin` also select Mocha.
 `TWILIGHT_AGENT_THEME` overrides the saved startup preference. Preferences live
 in `~/.config/twilight/theme`, or `$XDG_CONFIG_HOME/twilight/theme` when set.
 `TWILIGHT_AGENT_UI_CONFIG` overrides the preference directory.
