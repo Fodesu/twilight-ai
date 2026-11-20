@@ -218,6 +218,36 @@ A run awaiting approval exits with the session ID, request details, and approval
 command. Approving it lets the daemon continue the session. `--yes` approves
 all requested tools during that invocation.
 
+### Shell completion
+
+`completions SHELL` writes a completion script to stdout. Supported shells are
+`zsh`, `bash`, `fish`, `powershell`, and `elvish`. Scripts are generated from the
+CLI's command definitions and cover subcommands, options, and file paths.
+Generation works before configuring or starting the daemon.
+
+Enable completion in the current shell from the repository root.
+
+```zsh
+# Zsh
+autoload -Uz compinit && compinit
+source <(agent/cli/target/release/twilight-agent completions zsh)
+```
+
+```bash
+# Bash
+source <(agent/cli/target/release/twilight-agent completions bash)
+```
+
+```fish
+# Fish
+agent/cli/target/release/twilight-agent completions fish | source
+```
+
+For subsequent terminals, add the matching initialization to `~/.zshrc`,
+`~/.bashrc`, or `~/.config/fish/config.fish`, using an absolute executable path
+or `twilight-agent` from PATH. Regenerate or reload completion after upgrading
+the CLI.
+
 ## TUI
 
 | Input | Action |

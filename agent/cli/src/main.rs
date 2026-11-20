@@ -6,7 +6,7 @@ mod transcript;
 mod ui;
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, ValueHint};
 use rpc::Rpc;
 use serde_json::json;
 use std::{
@@ -19,17 +19,22 @@ use tokio::sync::mpsc;
 #[derive(Parser)]
 #[command(name = "twilight-agent", version, about = "Local coding agent")]
 struct Cli {
-    #[arg(long, env = "TWILIGHT_AGENT_CONFIG", global = true)]
+    #[arg(long, env = "TWILIGHT_AGENT_CONFIG", global = true, value_hint = ValueHint::FilePath)]
     config: Option<std::path::PathBuf>,
-    #[arg(long, env = "TWILIGHT_AGENT_RPC", global = true)]
+    #[arg(long, env = "TWILIGHT_AGENT_RPC", global = true, value_hint = ValueHint::Url)]
     rpc: Option<String>,
-    #[arg(long, env = "TWILIGHT_AGENT_SESSION", global = true)]
+    #[arg(long, env = "TWILIGHT_AGENT_SESSION", global = true, value_hint = ValueHint::Other)]
     session: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Generate shell completions for the CLI.
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
     /// Save a provider API key locally. Works while agentd is stopped.
     Login(config::Login),
     /// Remove the saved key for the active provider connection.
@@ -44,7 +49,7 @@ enum Command {
     Sessions,
     /// Resume a saved session, or open the searchable session picker.
     Resume {
-        #[arg(value_name = "SESSION_ID")]
+        #[arg(value_name = "SESSION_ID", value_hint = ValueHint::Other)]
         session_id: Option<String>,
     },
     Tui,
@@ -77,7 +82,7 @@ enum Command {
         pattern: String,
         #[arg(short, long, default_value = "rust")]
         lang: String,
-        #[arg(default_value = ".")]
+        #[arg(default_value = ".", value_hint = ValueHint::AnyPath)]
         path: String,
     },
 }
@@ -106,8 +111,17 @@ async fn session(rpc: &Rpc, existing: Option<String>) -> Result<String> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let file = config::ConfigFile::new(cli.config)?;
     let command = cli.command.unwrap_or(Command::Tui);
+    if let Command::Completions { shell } = command {
+        clap_complete::generate(
+            shell,
+            &mut Cli::command(),
+            "twilight-agent",
+            &mut std::io::stdout(),
+        );
+        return Ok(());
+    }
+    let file = config::ConfigFile::new(cli.config)?;
     match command {
         Command::Login(args) => return file.login(args),
         Command::Logout => return file.logout(),
@@ -119,7 +133,10 @@ async fn main() -> Result<()> {
     settings.validate()?;
     let rpc = Rpc::new(settings.rpc)?;
     match command {
-        Command::Login(_) | Command::Logout | Command::Config { .. } => unreachable!(),
+        Command::Completions { .. }
+        | Command::Login(_)
+        | Command::Logout
+        | Command::Config { .. } => unreachable!(),
         Command::Status => {
             let status = rpc.call("GetStatus", json!({})).await?;
             println!("{}", serde_json::to_string_pretty(&status)?);
