@@ -17,7 +17,7 @@ use std::{
 use tokio::sync::mpsc;
 
 #[derive(Parser)]
-#[command(name = "twilight-agent", version, about = "Local coding agent")]
+#[command(name = "twilight", version, about = "Local coding agent")]
 struct Cli {
     #[arg(long, env = "TWILIGHT_AGENT_CONFIG", global = true, value_hint = ValueHint::FilePath)]
     config: Option<std::path::PathBuf>,
@@ -116,7 +116,7 @@ async fn main() -> Result<()> {
         clap_complete::generate(
             shell,
             &mut Cli::command(),
-            "twilight-agent",
+            "twilight",
             &mut std::io::stdout(),
         );
         return Ok(());
@@ -166,7 +166,7 @@ async fn main() -> Result<()> {
             let status = rpc.call("GetStatus", json!({})).await?;
             if status["providerConfigured"] != true {
                 bail!(
-                    "configure a model with twilight-agent login --model MODEL_ID, then restart agentd"
+                    "configure a model with twilight login --model MODEL_ID, then restart agentd"
                 );
             }
             let session = session(&rpc, cli.session).await?;

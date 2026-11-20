@@ -6,6 +6,10 @@ rust-version = "1.89"
 description = "Local terminal agent for Twilight Agent Core"
 license = "Apache-2.0"
 
+[[bin]]
+name = "twilight"
+path = "src/main.rs"
+
 [dependencies]
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

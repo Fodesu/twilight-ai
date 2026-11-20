@@ -33,7 +33,7 @@ use status::StatusContent;
 use warnings::Warnings;
 
 const PROVIDER_WARNING: &str =
-    "Configure a model with twilight-agent login --model MODEL_ID, then restart agentd";
+    "Configure a model with twilight login --model MODEL_ID, then restart agentd";
 
 pub enum Start {
     New,

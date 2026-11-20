@@ -3,7 +3,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-const CLI: &str = env!("CARGO_BIN_EXE_twilight-agent");
+const CLI: &str = env!("CARGO_BIN_EXE_twilight");
 
 #[test]
 fn shell_completions_are_available_before_configuration_and_server_startup() {
@@ -23,7 +23,7 @@ fn shell_completions_are_available_before_configuration_and_server_startup() {
         } else {
             ["--config", "--session", "--yes"]
         };
-        for expected in ["twilight-agent", "resume"].into_iter().chain(options) {
+        for expected in ["twilight", "resume"].into_iter().chain(options) {
             assert!(script.contains(expected), "{shell} is missing {expected}");
         }
     }
@@ -49,7 +49,7 @@ fn completion_command_documents_shells_and_rejects_invalid_arguments() {
 }
 
 #[test]
-fn bash_completes_nested_commands_and_options_for_the_hyphenated_binary_name() {
+fn bash_completes_nested_commands_and_options_for_the_binary_name() {
     let script = Command::new(CLI)
         .args(["completions", "bash"])
         .output()
@@ -62,7 +62,7 @@ fn bash_completes_nested_commands_and_options_for_the_hyphenated_binary_name() {
             "-c",
             r#"
 source /dev/stdin
-registration=$(complete -p twilight-agent)
+registration=$(complete -p twilight)
 [[ $registration =~ -F[[:space:]]+([^[:space:]]+) ]] || exit 1
 completion_function=${BASH_REMATCH[1]}
 while IFS='|' read -r line expected; do
@@ -70,18 +70,18 @@ while IFS='|' read -r line expected; do
     COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
     COMP_LINE=$line
     COMP_POINT=${#COMP_LINE}
-    "$completion_function" twilight-agent "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}"
+    "$completion_function" twilight "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}"
     if [[ " ${COMPREPLY[*]} " != *" $expected "* ]]; then
         printf 'Missing %s for %s\n' "$expected" "$line" >&2
         exit 1
     fi
 done <<'CASES'
-twilight-agent res|resume
-twilight-agent --ses|--session
-twilight-agent config sh|show
-twilight-agent run --j|--json
-twilight-agent completions z|zsh
-twilight-agent resume --ses|--session
+twilight res|resume
+twilight --ses|--session
+twilight config sh|show
+twilight run --j|--json
+twilight completions z|zsh
+twilight resume --ses|--session
 CASES
 "#,
         ])
