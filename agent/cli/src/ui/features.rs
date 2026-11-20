@@ -792,26 +792,26 @@ async fn slash_selectors_preview_complete_and_dismiss() {
     assert_eq!(app.theme, Theme::Twilight);
 
     for (name, theme, background, accent) in [
-        ("catpp", Theme::Catppuccin, 0x1e1e2e, 0xcba6f7),
-        ("catppuccin", Theme::Catppuccin, 0x1e1e2e, 0xcba6f7),
-        ("catppuccin-mocha", Theme::Catppuccin, 0x1e1e2e, 0xcba6f7),
+        ("catpp", Theme::Catppuccin, 0x1e1e2e, 0x89b4fa),
+        ("catppuccin", Theme::Catppuccin, 0x1e1e2e, 0x89b4fa),
+        ("catppuccin-mocha", Theme::Catppuccin, 0x1e1e2e, 0x89b4fa),
         (
             "catppuccin-macchiato",
             Theme::CatppuccinMacchiato,
             0x24273a,
-            0xc6a0f6,
+            0x8aadf4,
         ),
         (
             "catppuccin-frappe",
             Theme::CatppuccinFrappe,
             0x303446,
-            0xca9ee6,
+            0x8caaee,
         ),
         (
             "catppuccin-latte",
             Theme::CatppuccinLatte,
             0xeff1f5,
-            0x8839ef,
+            0x1e66f5,
         ),
     ] {
         assert_eq!(Theme::parse(name), Some(theme));

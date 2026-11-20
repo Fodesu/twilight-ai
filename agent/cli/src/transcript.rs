@@ -430,6 +430,72 @@ mod features {
     use std::time::Instant;
 
     #[test]
+    fn markdown_uses_semantic_colors_and_inherits_background_for_inline_code() {
+        let source = "# HeadingOne\n\n## HeadingTwo\n\n### HeadingThree\n\n#### HeadingFour\n\n##### HeadingFive\n\n###### HeadingSix\n\nPlain `inline_token` end\n\n**strong_token** *emphasis_token*\n\n[link_token](https://example.com)\n\n> quote_token\n\n- item_token\n\n| Name | Value |\n| --- | --- |\n| Path | `table_token` |\n\n**`nested_token`**\n\n```rust\nblock_token\n```";
+        let mut transcript = Transcript::default();
+        transcript.append("agent", source);
+        // Reuse cached Markdown while switching themes and terminal sizes.
+        for theme in crate::theme::Theme::ALL {
+            for width in [80, 24] {
+                let palette = theme.palette();
+                let area = Rect::new(0, 0, width, 60);
+                let mut buffer = Buffer::empty(area);
+                buffer.set_style(area, palette.base());
+                transcript
+                    .viewport(width, area.height, palette)
+                    .render(area, &mut buffer);
+                let locate = |text: &str| {
+                    (0..area.height)
+                        .find_map(|y| {
+                            let line = (0..width)
+                                .map(|x| buffer[(x, y)].symbol())
+                                .collect::<String>();
+                            line.find(text)
+                                .map(|byte| (Line::raw(&line[..byte]).width() as u16, y))
+                        })
+                        .unwrap_or_else(|| panic!("missing {text} in {theme:?} at width {width}"))
+                };
+                for token in ["inline_token", "table_token", "nested_token"] {
+                    let (x, y) = locate(token);
+                    for x in x..x + token.len() as u16 {
+                        assert_eq!(buffer[(x, y)].bg, palette.bg, "{theme:?} {token}");
+                        assert_eq!(
+                            buffer[(x, y)].fg,
+                            palette.markdown.inline_code,
+                            "{theme:?} {token}"
+                        );
+                    }
+                }
+                for (token, color) in [
+                    ("HeadingOne", palette.markdown.headings[0]),
+                    ("HeadingTwo", palette.markdown.headings[1]),
+                    ("HeadingThree", palette.markdown.headings[2]),
+                    ("HeadingFour", palette.markdown.headings[3]),
+                    ("HeadingFive", palette.markdown.headings[4]),
+                    ("HeadingSix", palette.markdown.headings[5]),
+                    ("link_token", palette.markdown.link),
+                    ("strong_token", palette.markdown.emphasis),
+                    ("emphasis_token", palette.markdown.emphasis),
+                    ("▏", palette.markdown.quote),
+                    ("•", palette.markdown.list_marker),
+                ] {
+                    assert_eq!(buffer[locate(token)].fg, color, "{theme:?} {token}");
+                }
+                assert_eq!(buffer[locate("block_token")].bg, palette.panel);
+            }
+        }
+        let palette = crate::theme::Theme::Catppuccin.palette();
+        assert_eq!(palette.markdown.inline_code, palette.success);
+        assert_eq!(
+            palette.markdown.headings[0],
+            ratatui::style::Color::Rgb(0xf3, 0x8b, 0xa8)
+        );
+        assert_eq!(palette.panel, ratatui::style::Color::Rgb(0x39, 0x39, 0x47));
+        let palette = crate::theme::Theme::CatppuccinLatte.palette();
+        assert_eq!(palette.panel, ratatui::style::Color::Rgb(0xe5, 0xe7, 0xeb));
+    }
+
+    #[test]
     fn styled_messages_match_full_render_at_scrolled_and_resized_viewports() {
         for theme in crate::theme::Theme::ALL {
             for width in [80, 24, 8, 1] {

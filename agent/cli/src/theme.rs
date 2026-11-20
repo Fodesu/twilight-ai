@@ -2,6 +2,8 @@ use anyhow::{Context, Result};
 use ratatui::style::{Color, Style};
 use std::path::PathBuf;
 
+mod catppuccin;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Theme {
     #[default]
@@ -27,6 +29,17 @@ pub struct Palette {
     pub success: Color,
     pub warning: Color,
     pub selection: Color,
+    pub markdown: MarkdownPalette,
+}
+
+#[derive(Clone, Copy)]
+pub struct MarkdownPalette {
+    pub headings: [Color; 6],
+    pub inline_code: Color,
+    pub link: Color,
+    pub emphasis: Color,
+    pub list_marker: Color,
+    pub quote: Color,
 }
 
 impl Theme {
@@ -80,22 +93,10 @@ impl Theme {
                 0x11131d, 0x191c29, 0xe2e5f1, 0x939bb2, 0x373f58, 0xb6a0ff, 0x93d5bc, 0xf3cc8c,
                 0x30344f,
             ],
-            Self::Catppuccin => [
-                0x1e1e2e, 0x313244, 0xcdd6f4, 0xa6adc8, 0x585b70, 0xcba6f7, 0xa6e3a1, 0xf9e2af,
-                0x45475a,
-            ],
-            Self::CatppuccinMacchiato => [
-                0x24273a, 0x363a4f, 0xcad3f5, 0xa5adcb, 0x5b6078, 0xc6a0f6, 0xa6da95, 0xeed49f,
-                0x494d64,
-            ],
-            Self::CatppuccinFrappe => [
-                0x303446, 0x414559, 0xc6d0f5, 0xa5adce, 0x626880, 0xca9ee6, 0xa6d189, 0xe5c890,
-                0x51576d,
-            ],
-            Self::CatppuccinLatte => [
-                0xeff1f5, 0xccd0da, 0x4c4f69, 0x6c6f85, 0xacb0be, 0x8839ef, 0x40a02b, 0xdf8e1d,
-                0xbcc0cc,
-            ],
+            Self::Catppuccin => return catppuccin::MOCHA.palette(),
+            Self::CatppuccinMacchiato => return catppuccin::MACCHIATO.palette(),
+            Self::CatppuccinFrappe => return catppuccin::FRAPPE.palette(),
+            Self::CatppuccinLatte => return catppuccin::LATTE.palette(),
             Self::TokyoNight => [
                 0x1a1b26, 0x202231, 0xc0caf5, 0x9aa5ce, 0x414868, 0x7aa2f7, 0x9ece6a, 0xe0af68,
                 0x2c3553,
@@ -119,10 +120,17 @@ impl Theme {
                     success: Color::Green,
                     warning: Color::Yellow,
                     selection: Color::DarkGray,
+                    markdown: MarkdownPalette {
+                        headings: [Color::Cyan; 6],
+                        inline_code: Color::Cyan,
+                        link: Color::Cyan,
+                        emphasis: Color::Reset,
+                        list_marker: Color::Cyan,
+                        quote: Color::Gray,
+                    },
                 };
             }
         };
-        let rgb = |v| Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
         Palette {
             bg: rgb(colors[0]),
             panel: rgb(colors[1]),
@@ -133,6 +141,14 @@ impl Theme {
             success: rgb(colors[6]),
             warning: rgb(colors[7]),
             selection: rgb(colors[8]),
+            markdown: MarkdownPalette {
+                headings: [rgb(colors[5]); 6],
+                inline_code: rgb(colors[5]),
+                link: rgb(colors[5]),
+                emphasis: rgb(colors[2]),
+                list_marker: rgb(colors[5]),
+                quote: rgb(colors[3]),
+            },
         }
     }
     pub fn load() -> Self {
@@ -154,6 +170,10 @@ impl Theme {
         std::fs::rename(temp, path)?;
         Ok(())
     }
+}
+
+const fn rgb(value: u32) -> Color {
+    Color::Rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
 }
 impl Palette {
     pub fn base(self) -> Style {

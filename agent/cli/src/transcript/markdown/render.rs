@@ -1,4 +1,4 @@
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::{
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
@@ -103,7 +103,7 @@ impl Writer {
         if self.spans.is_empty() && self.quotes > 0 {
             self.spans.push(Span::styled(
                 "▏ ".repeat(self.quotes),
-                Style::new().fg(Color::DarkGray),
+                Style::new().fg(Color::Gray),
             ));
         }
     }
@@ -157,20 +157,28 @@ impl Writer {
 
     fn event(&mut self, event: Event<'_>) {
         match event {
-            Event::Start(Tag::Heading { .. }) => {
-                self.push_style(Style::new().fg(Color::Cyan).bold())
+            Event::Start(Tag::Heading { level, .. }) => {
+                let color = match level {
+                    HeadingLevel::H1 => Color::LightRed,
+                    HeadingLevel::H2 => Color::LightYellow,
+                    HeadingLevel::H3 => Color::Yellow,
+                    HeadingLevel::H4 => Color::LightGreen,
+                    HeadingLevel::H5 => Color::LightBlue,
+                    HeadingLevel::H6 => Color::LightMagenta,
+                };
+                self.push_style(Style::new().fg(color).bold())
             }
             Event::End(TagEnd::Heading(_)) => {
                 self.flush();
                 self.styles.pop();
             }
-            Event::Start(Tag::Emphasis) => self.push_style(Style::new().italic()),
-            Event::Start(Tag::Strong) => self.push_style(Style::new().bold()),
+            Event::Start(Tag::Emphasis) => self.push_style(Style::new().fg(Color::Red).italic()),
+            Event::Start(Tag::Strong) => self.push_style(Style::new().fg(Color::Red).bold()),
             Event::Start(Tag::Strikethrough) => {
                 self.push_style(Style::new().add_modifier(Modifier::CROSSED_OUT))
             }
             Event::Start(Tag::Link { .. }) => {
-                self.push_style(Style::new().fg(Color::Cyan).underlined())
+                self.push_style(Style::new().fg(Color::Blue).underlined())
             }
             Event::End(
                 TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link,
@@ -178,7 +186,7 @@ impl Writer {
                 self.styles.pop();
             }
             Event::Code(text) => {
-                self.push_style(Style::new().fg(Color::Magenta).bg(Color::Black));
+                self.push_style(Style::new().fg(Color::Magenta));
                 self.text(&text);
                 self.styles.pop();
             }

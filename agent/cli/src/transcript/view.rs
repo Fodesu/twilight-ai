@@ -199,7 +199,17 @@ fn resolve_markdown_style(line: &mut Line<'static>, palette: Palette) {
     use ratatui::style::Color;
     let resolve = |mut style: Style| {
         style.fg = style.fg.map(|color| match color {
-            Color::Cyan | Color::Magenta => palette.accent,
+            Color::LightRed => palette.markdown.headings[0],
+            Color::LightYellow => palette.markdown.headings[1],
+            Color::Yellow => palette.markdown.headings[2],
+            Color::LightGreen => palette.markdown.headings[3],
+            Color::LightBlue => palette.markdown.headings[4],
+            Color::LightMagenta => palette.markdown.headings[5],
+            Color::Magenta => palette.markdown.inline_code,
+            Color::Blue => palette.markdown.link,
+            Color::Red => palette.markdown.emphasis,
+            Color::Cyan => palette.markdown.list_marker,
+            Color::Gray => palette.markdown.quote,
             Color::DarkGray => palette.muted,
             other => other,
         });
