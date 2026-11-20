@@ -247,8 +247,16 @@ fn messages_use_visual_hierarchy_without_conversation_role_titles() {
         };
         let (x, y) = locate("Build the terminal");
         let palette = theme.palette();
-        assert_eq!(buffer[(x - 2, y)].symbol(), "│");
-        for position in [(x, y), (x - 1, y), (x, y - 1), (x, y + 2), (95, y)] {
+        assert_eq!(x, 2);
+        for position in [
+            (0, y),
+            (99, y),
+            (x, y),
+            (x - 1, y),
+            (x, y - 1),
+            (x, y + 2),
+            (95, y),
+        ] {
             assert_eq!(
                 buffer[position].bg,
                 palette.input().bg.unwrap(),
@@ -304,18 +312,20 @@ fn composer_uses_message_background_inline_prompt_and_padding_while_scrolling() 
                     app.editor.text.split('\n').count(),
                     None,
                     0,
+                    false,
                 )
                 .editor;
                 let buffer = terminal.backend().buffer();
                 let content_x = editor.x + 3;
                 let first_row = editor.y + 1;
                 let palette = theme.palette();
+                assert_eq!(editor.x, 0);
+                assert_eq!(editor.right(), width);
                 assert_eq!(buffer[(editor.x + 1, first_row)].symbol(), "❯");
                 assert_eq!(buffer[(editor.x + 1, first_row)].fg, palette.accent);
                 assert_eq!(buffer[(content_x, first_row)].symbol(), first_symbol);
                 for y in editor.y..editor.bottom() {
-                    assert_eq!(buffer[(editor.x, y)].symbol(), "│");
-                    assert_eq!(buffer[(editor.x, y)].fg, palette.border);
+                    assert_eq!(buffer[(editor.x, y)].symbol(), " ");
                     for x in [editor.x, editor.x + 1, content_x, editor.right() - 1] {
                         assert_eq!(buffer[(x, y)].bg, palette.input().bg.unwrap());
                     }
@@ -890,7 +900,10 @@ fn streamed_response_keeps_its_position_through_end_and_commit() {
         app.transcript.tail();
         apply(
             &mut app,
-            json!({"type":"snapshot", "status":"running", "entries":[
+            json!({"type":"snapshot", "status":"running", "activity": {
+                "turnId":"turn-1", "startedAtUnixMilli":chrono::Utc::now().timestamp_millis(),
+                "phase":"thinking", "stepId":"step-1"
+            }, "entries":[
                 {"kind":"input", "id":"input-1", "text":"greet"}
             ]}),
         );
@@ -916,6 +929,193 @@ fn streamed_response_keeps_its_position_through_end_and_commit() {
         progress(&mut app, "step-1", 1, 4, "model_text_delta", " stale");
         assert_eq!(render(&mut app, width, height), streamed);
         assert_eq!(streamed.matches("Hello world").count(), 1);
+    }
+}
+
+#[test]
+fn activity_tracks_work_and_restores_completed_timing_without_moving_messages() {
+    let completed = chrono::Local::now()
+        .date_naive()
+        .and_hms_opt(13, 59, 0)
+        .unwrap()
+        .and_local_timezone(chrono::Local)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    let clock = chrono::DateTime::from_timestamp_millis(completed)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%-I:%M %p")
+        .to_string();
+    for theme in Theme::ALL {
+        let mut app = App {
+            theme,
+            ..App::default()
+        };
+        let mut activity = json!({
+            "turnId":"turn-1", "startedAtUnixMilli":completed - 224_000,
+            "phase":"thinking", "stepId":"model-1"
+        });
+        apply(
+            &mut app,
+            json!({"type":"snapshot", "status":"running", "activity":activity,
+            "entries":[{"kind":"input","id":"i1","text":"Track this work"}]}),
+        );
+        assert_eq!(
+            app.activity.content_at(completed, false, false).as_deref(),
+            Some("Working (3m 44s • Thinking)")
+        );
+        progress(&mut app, "model-1", 1, 1, "model_text_delta", "A response");
+        assert!(
+            app.activity
+                .content(false, false)
+                .unwrap()
+                .contains("Generating response")
+        );
+        activity["phase"] = json!("tools");
+        activity["stepId"] = json!("tools-1");
+        activity["toolNames"] = json!(["shell", "read_file"]);
+        apply(
+            &mut app,
+            json!({"type":"snapshot", "status":"running", "activity":activity}),
+        );
+        assert!(
+            app.activity
+                .content(false, false)
+                .unwrap()
+                .contains("Running shell, read_file")
+        );
+        assert!(
+            app.activity
+                .content(true, false)
+                .unwrap()
+                .contains("Waiting for approval")
+        );
+        assert!(
+            app.activity
+                .content(false, true)
+                .unwrap()
+                .contains("Reconnecting")
+        );
+        let working = render(&mut app, 100, 24);
+        let message_row = working
+            .lines()
+            .position(|line| line.contains("Track this work"))
+            .unwrap();
+        let input_row = working
+            .lines()
+            .position(|line| line.contains("Ask anything"))
+            .unwrap();
+        let activity_row = working
+            .lines()
+            .position(|line| line.contains("Working ("))
+            .unwrap();
+        assert_eq!(activity_row + 2, input_row);
+        activity["completedAtUnixMilli"] = json!(completed);
+        activity["outcome"] = json!("completed");
+        activity["phase"] = json!("");
+        apply(
+            &mut app,
+            json!({"type":"snapshot", "status":"idle", "hasMore":true, "activity":activity}),
+        );
+        assert!(
+            app.activity
+                .content(false, false)
+                .unwrap()
+                .starts_with("Working (")
+        );
+        apply(
+            &mut app,
+            json!({"type":"snapshot", "status":"idle", "hasMore":false, "activity":activity}),
+        );
+        let expected = format!("Worked for 3m 44s • {clock}");
+        assert_eq!(
+            app.activity.content_at(completed, false, false).as_deref(),
+            Some(expected.as_str())
+        );
+        assert_eq!(
+            app.activity
+                .content_at(completed + 60_000, false, false)
+                .unwrap(),
+            expected
+        );
+        let finished = render(&mut app, 100, 24);
+        assert_eq!(
+            finished
+                .lines()
+                .position(|line| line.contains("Track this work")),
+            Some(message_row)
+        );
+        assert_eq!(
+            finished
+                .lines()
+                .position(|line| line.contains("Worked for")),
+            Some(activity_row)
+        );
+        let mut restored = App::default();
+        apply(
+            &mut restored,
+            json!({"type":"snapshot", "status":"idle", "activity":activity}),
+        );
+        assert_eq!(
+            restored
+                .activity
+                .content_at(completed, false, false)
+                .unwrap(),
+            expected
+        );
+        assert!(!restored.activity.tick());
+        assert_eq!(
+            restored
+                .activity
+                .content_at(completed, false, false)
+                .unwrap(),
+            expected
+        );
+        for (outcome, label) in [("stopped", "Stopped after"), ("failed", "Failed after")] {
+            activity["outcome"] = json!(outcome);
+            restored.activity.sync(&activity, true);
+            assert!(
+                restored
+                    .activity
+                    .content(false, false)
+                    .unwrap()
+                    .starts_with(label)
+            );
+        }
+        activity["turnId"] = json!("turn-2");
+        activity["startedAtUnixMilli"] = json!(completed);
+        activity
+            .as_object_mut()
+            .unwrap()
+            .remove("completedAtUnixMilli");
+        activity["phase"] = json!("thinking");
+        restored.activity.sync(&activity, false);
+        assert_eq!(
+            restored
+                .activity
+                .content_at(completed + 1000, false, false)
+                .as_deref(),
+            Some("Working (1s • Thinking)")
+        );
+        assert!(restored.activity.tick());
+        for (width, height) in [(40, 12), (8, 5), (1, 1)] {
+            render(&mut restored, width, height);
+        }
+    }
+    for (seconds, expected) in [(0, "0s"), (59, "59s"), (60, "1m 0s"), (3661, "1h 1m 1s")] {
+        let mut activity = activity::Activity::default();
+        activity.sync(
+            &json!({"turnId":"duration", "startedAtUnixMilli":completed - seconds * 1000,
+            "completedAtUnixMilli":completed, "outcome":"completed"}),
+            true,
+        );
+        assert!(
+            activity
+                .content_at(completed, false, false)
+                .unwrap()
+                .starts_with(&format!("Worked for {expected} •"))
+        );
     }
 }
 

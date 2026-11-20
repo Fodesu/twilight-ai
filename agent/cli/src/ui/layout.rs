@@ -20,6 +20,7 @@ pub(super) struct ScreenLayout {
     pub transcript: Rect,
     pub approval: Rect,
     pub menu: Rect,
+    pub activity: Rect,
     pub editor: Rect,
     pub status: Rect,
     pub warnings: Rect,
@@ -32,8 +33,9 @@ impl ScreenLayout {
         input_lines: usize,
         menu_items: Option<usize>,
         approval_height: u16,
+        activity_visible: bool,
     ) -> Self {
-        let area = screen.inner(Margin::new(u16::from(screen.width > 50), 0));
+        let area = screen;
         let status_height = area.height.min(2);
         let (status, body) = match config.status_position {
             StatusPosition::Top => {
@@ -55,6 +57,7 @@ impl ScreenLayout {
             .min(area.height.saturating_sub(8));
         let rows = Layout::vertical([
             Constraint::Min(0),
+            Constraint::Length(u16::from(activity_visible)),
             Constraint::Length(approval_height.min(body.height)),
             Constraint::Length(menu_height),
             Constraint::Length(if approval_height > 0 {
@@ -72,11 +75,12 @@ impl ScreenLayout {
             .min(area.height)
             .min(20);
         Self {
-            transcript: rows[0].inner(Margin::new(1, 1)),
-            approval: rows[1],
-            menu: rows[2],
-            editor: rows[3],
-            status,
+            transcript: rows[0].inner(Margin::new(0, 1)),
+            activity: rows[1].inner(Margin::new(2, 0)),
+            approval: rows[2].inner(Margin::new(1, 0)),
+            menu: rows[3].inner(Margin::new(1, 0)),
+            editor: rows[4],
+            status: status.inner(Margin::new(1, 0)),
             warnings: Rect::new(
                 area.x + area.width.saturating_sub(warning_width) / 2,
                 area.y + area.height.saturating_sub(warning_height) / 2,

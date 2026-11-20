@@ -17,6 +17,7 @@ import (
 	"github.com/felinics/twilight/agentcore/chatlog"
 	"github.com/felinics/twilight/agentcore/executor"
 	"github.com/felinics/twilight/agentcore/jsonstable"
+	"github.com/felinics/twilight/agentcore/module"
 	"github.com/felinics/twilight/agentcore/preset"
 	coreruntime "github.com/felinics/twilight/agentcore/runtime"
 	"github.com/felinics/twilight/agentcore/session"
@@ -85,7 +86,11 @@ func OpenWithOptions(dataDir string, options Options) (*App, error) {
 		return nil, err
 	}
 	artifacts := storage.Artifacts{Records: storage.Records{Root: filepath.Join(dataDir, "records")}}
-	kernel, err := sessionkernel.New(sessionkernel.Ports{Store: store, Content: content, Artifacts: sessionkernel.Artifacts{Bindings: artifacts, Ledger: artifacts}})
+	kernel, err := sessionkernel.New(sessionkernel.Ports{
+		Store: store, Content: content,
+		Artifacts: sessionkernel.Artifacts{Bindings: artifacts, Ledger: artifacts},
+		Modules:   []module.ModuleDescriptor{activityModule},
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +194,10 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 		return nil, err
 	}
 	surface := value.(chatlog.Surface)
+	activity, activityHead, err := reader.Load(ctx, sid, activityProjection.ID, activityProjection.Version)
+	if err != nil {
+		return nil, err
+	}
 	indexValue, _ := a.indexes.LoadOrStore(sid, &transcriptIndex{})
 	index := indexValue.(*transcriptIndex)
 	index.mu.Lock()
@@ -288,7 +297,7 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 		entries = append(entries, entry)
 	}
 	status := "idle"
-	if work.Ready || work.Pending || work.Revision != uint64(head.Next) {
+	if work.Ready || work.Pending || work.Revision != uint64(head.Next) || activityHead.Next != head.Next {
 		status = "running"
 	}
 	if len(work.Responses) > 0 {
@@ -327,7 +336,7 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"sessionId": string(sid), "entries": entries, "nextOffset": end, "hasMore": end < len(ordered), "status": status, "responses": work.Responses, "error": lastError, "revision": work.Revision, "settings": settings, "title": title.Title, "titleRevision": title.Revision}
+	out := map[string]any{"sessionId": string(sid), "entries": entries, "nextOffset": end, "hasMore": end < len(ordered), "status": status, "responses": work.Responses, "error": lastError, "revision": work.Revision, "settings": settings, "title": title.Title, "titleRevision": title.Revision, "activity": activity}
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return nil, err

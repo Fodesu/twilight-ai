@@ -29,10 +29,11 @@ impl EntryKind {
     fn padding(&self) -> usize {
         usize::from(matches!(self, Self::Input))
     }
+}
 
-    fn content_width(&self, width: u16) -> u16 {
-        width.saturating_sub(self.padding() as u16 * 4).max(1)
-    }
+fn content_width(width: u16) -> u16 {
+    let padding = (width.saturating_sub(1) / 4).min(2);
+    width.saturating_sub(padding * 2).max(1)
 }
 
 #[derive(Default)]
@@ -112,7 +113,7 @@ impl Entry {
         {
             self.ends.truncate(changed);
         }
-        let width = self.kind.content_width(width);
+        let width = content_width(width);
         let mut rows = self.ends.last().copied().unwrap_or(0);
         for line in self.lines.iter().skip(self.ends.len()) {
             rows += if matches!(self.kind, EntryKind::Tool { compact: true, .. }) {

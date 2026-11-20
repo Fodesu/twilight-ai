@@ -1,11 +1,11 @@
-use super::{Entry, EntryKind};
+use super::{Entry, EntryKind, content_width};
 use crate::theme::Palette;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Style, Stylize},
     text::{Line, Text},
-    widgets::{Block, Borders, Paragraph, Widget, Wrap},
+    widgets::{Block, Paragraph, Widget, Wrap},
 };
 
 struct VisibleEntry {
@@ -41,6 +41,7 @@ impl Viewport {
         let end_row = scroll.saturating_add(height as usize);
         let mut visible = Vec::new();
         for entry in entries {
+            let content_width = content_width(width);
             let body_rows = entry.ends.last().copied().unwrap_or(0);
             if entry.lines.is_empty() {
                 continue;
@@ -87,13 +88,13 @@ impl Viewport {
                         let span = ratatui::text::Span::raw(&text);
                         for grapheme in span.styled_graphemes(Style::default()) {
                             let columns = ratatui::text::Span::raw(grapheme.symbol).width();
-                            if used + columns > width.saturating_sub(1) as usize {
+                            if used + columns > content_width.saturating_sub(1) as usize {
                                 break;
                             }
                             clipped.push_str(grapheme.symbol);
                             used += columns;
                         }
-                        if Line::raw(&text).width() > width as usize {
+                        if Line::raw(&text).width() > content_width as usize {
                             clipped.push('…');
                             line = Line::raw(clipped);
                         }
@@ -111,7 +112,6 @@ impl Viewport {
             } else {
                 palette.base()
             };
-            let content_width = entry.kind.content_width(width);
             let mut paragraph = Paragraph::new(Text::from(lines)).style(style);
             if !matches!(entry.kind, EntryKind::Tool { compact: true, .. }) {
                 paragraph = paragraph.wrap(Wrap { trim: false });
@@ -179,8 +179,6 @@ impl Widget for Viewport {
             };
             if entry.input {
                 Block::default()
-                    .borders(Borders::LEFT)
-                    .border_style(Style::new().fg(self.palette.border))
                     .style(self.palette.input())
                     .render(translate(entry.panel), buffer);
             }

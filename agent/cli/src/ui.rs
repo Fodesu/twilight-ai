@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
+mod activity;
 mod approval;
 mod editor;
 #[cfg(test)]
@@ -73,6 +74,7 @@ struct App {
     draft: String,
     status: String,
     running: bool,
+    activity: activity::Activity,
     approvals: Vec<Value>,
     approval_pane: approval::ApprovalPane,
     progress_sequences: HashMap<String, (u64, u64)>,
@@ -348,6 +350,7 @@ pub async fn run(
                                 app.draft.clear();
                                 app.sending = false;
                                 app.running = false;
+                                app.activity = activity::Activity::default();
                                 app.progress_sequences.clear();
                                 app.title.clear();
                                 app.title_preview.clear();
@@ -432,6 +435,7 @@ pub async fn run(
             app.notice_until = None;
             app.dirty = true;
         }
+        app.dirty |= app.activity.tick();
         app.dirty |= app.cursor_blink.tick(
             !app.warnings.open && app.approvals.is_empty(),
             Instant::now(),
@@ -524,6 +528,7 @@ fn apply(app: &mut App, value: Value) {
         app.progress_sequences.insert(key.clone(), stamp);
         match value["kind"].as_str().unwrap_or_default() {
             "model_text_delta" => {
+                app.activity.stream(step, false);
                 app.transcript.stream_delta(
                     step,
                     &format!("{key}/{}", stamp.0),
@@ -531,6 +536,7 @@ fn apply(app: &mut App, value: Value) {
                 );
             }
             "reset" => {
+                app.activity.stream(step, true);
                 app.transcript.reset_stream(step);
             }
             _ => {}
@@ -608,8 +614,11 @@ fn apply(app: &mut App, value: Value) {
     }
     app.status = value["status"].as_str().unwrap_or("idle").to_owned();
     app.running = value["status"] == "running";
+    let settled =
+        matches!(value["status"].as_str(), Some("idle" | "error")) && value["hasMore"] != true;
+    app.activity.sync(&value["activity"], settled);
     app.warn("turn", value["error"].as_str().unwrap_or_default());
-    if matches!(value["status"].as_str(), Some("idle" | "error")) && value["hasMore"] != true {
+    if settled {
         app.transcript.discard_streams();
         app.transcript.finish_tools();
     }

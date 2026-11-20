@@ -75,11 +75,11 @@ func awaitFeature(t *testing.T, app *App, sid string, predicate func(map[string]
 		if err != nil {
 			t.Fatal(err)
 		}
-		if snapshot["status"] == "error" {
-			t.Fatalf("agent failed: %v", snapshot)
-		}
 		if predicate(snapshot) {
 			return snapshot
+		}
+		if snapshot["status"] == "error" {
+			t.Fatalf("agent failed: %v", snapshot)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -115,6 +115,10 @@ func TestCodingWorkflowOverConnect(t *testing.T) {
 			rpcFeature(t, server.URL, "SendMessage", req)
 			if scenario.approval {
 				snapshot := awaitFeature(t, app, sid, func(s map[string]any) bool { return s["status"] == "approval" })
+				activity := snapshot["activity"].(map[string]any)
+				if activity["phase"] != "tools" || activity["completedAtUnixMilli"] != nil || activity["toolNames"].([]any)[0] != "edit_file" {
+					t.Fatalf("approval activity: %v", activity)
+				}
 				raw, _ := os.ReadFile(filepath.Join(workspace, "hello.txt"))
 				if string(raw) != "before" {
 					t.Fatal("write executed before approval")
@@ -180,6 +184,7 @@ func TestPendingApprovalSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := awaitFeature(t, app, sid, func(s map[string]any) bool { return s["status"] == "approval" })
+	started := snapshot["activity"].(map[string]any)["startedAtUnixMilli"]
 	response := snapshot["responses"].([]any)[0].(map[string]any)
 	if err = app.Close(); err != nil {
 		t.Fatal(err)
@@ -190,10 +195,17 @@ func TestPendingApprovalSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Close()
+	restored, err := app.GetTranscript(ctx, map[string]any{"sessionId": sid})
+	if err != nil || restored["activity"].(map[string]any)["startedAtUnixMilli"] != started {
+		t.Fatalf("approval restart lost start time: %v, %v", restored, err)
+	}
 	if _, err = app.RespondToTool(ctx, map[string]any{"sessionId": sid, "responseId": response["id"], "approved": true}); err != nil {
 		t.Fatal(err)
 	}
 	final := awaitFeature(t, app, sid, func(s map[string]any) bool { return s["status"] == "idle" })
+	if final["activity"].(map[string]any)["startedAtUnixMilli"] != started {
+		t.Fatalf("approval time excluded from duration: %v", final)
+	}
 	raw, err := os.ReadFile(filepath.Join(workspace, "created.txt"))
 	if err != nil || string(raw) != "saved" {
 		t.Fatalf("file %q, %v", raw, err)

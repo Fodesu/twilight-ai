@@ -5,13 +5,16 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Style, Stylize},
     text::Line,
-    widgets::{Block, BorderType, Borders, List, ListItem, Padding, Paragraph, Wrap},
+    widgets::{Block, BorderType, List, ListItem, Padding, Paragraph, Wrap},
 };
 
 pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     let palette = app.visible_theme().palette();
     frame.render_widget(Block::default().style(palette.base()), frame.area());
     let menu = app.menu();
+    let activity = app
+        .activity
+        .content(!app.approvals.is_empty(), app.status == "reconnecting");
     app.approval_pane
         .sync(app.approvals.first(), &app.transcript);
     let approval_height = if app.approvals.is_empty() {
@@ -25,6 +28,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
         app.editor.text.split('\n').count(),
         menu.as_ref().map(|(_, items)| items.len()),
         approval_height,
+        activity.is_some(),
     );
     let content = regions.transcript;
     app.tool_interaction.regions.clear();
@@ -51,6 +55,12 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
             .viewport(content.width, content.height, palette);
         app.tool_interaction.regions = viewport.tool_regions(content);
         frame.render_widget(viewport, content);
+    }
+    if let Some(activity) = activity {
+        frame.render_widget(
+            Paragraph::new(activity).style(Style::new().fg(palette.muted)),
+            regions.activity,
+        );
     }
     if !app.approvals.is_empty() {
         app.approval_pane
@@ -131,10 +141,8 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     let row = before.bytes().filter(|b| *b == b'\n').count();
     let column = Line::raw(before.rsplit('\n').next().unwrap_or_default()).width();
     let block = Block::default()
-        .borders(Borders::LEFT)
-        .border_style(Style::new().fg(palette.border))
         .style(palette.input())
-        .padding(Padding::new(0, 1, 1, 1));
+        .padding(Padding::new(1, 1, 1, 1));
     let columns = Layout::horizontal([Constraint::Length(2), Constraint::Min(0)])
         .split(block.inner(regions.editor));
     let inner = columns[1];
