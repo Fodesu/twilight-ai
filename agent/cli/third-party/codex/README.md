@@ -4,7 +4,7 @@ The Markdown stream collector, stable-prefix rendering algorithm and block-bound
 
 The adaptations use Twilight's viewport, theme and Markdown writer.
 
-Tool disclosure follows Codex's stable activity identities. Twilight uses each visible tool block as its click target, with themed hover and expanded backgrounds.
+Tool disclosure follows Codex's stable activity identities. Twilight uses each visible tool block as its click target, with themed tool text and expanded backgrounds.
 
 The approval pane follows Codex's command preview, row-based decision list and modal input routing, adapted to Twilight's per-call approval RPC.
 

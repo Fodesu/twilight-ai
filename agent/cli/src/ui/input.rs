@@ -159,7 +159,7 @@ pub(super) fn handle_mouse(
     tx: &mpsc::Sender<Update>,
 ) {
     let point = (event.column, event.row).into();
-    let hover_changed = app.tool_interaction.move_pointer(point);
+    app.tool_interaction.move_pointer(point);
     if app.warnings.open {
         match event.kind {
             MouseEventKind::ScrollUp => app.warnings.scroll = app.warnings.scroll.saturating_sub(3),
@@ -181,7 +181,6 @@ pub(super) fn handle_mouse(
         }
         return;
     }
-    app.dirty |= hover_changed;
     match event.kind {
         MouseEventKind::ScrollUp => {
             app.transcript.move_by(-3);

@@ -292,9 +292,6 @@ impl Activity {
                 ));
             }
         }
-        if revealable {
-            lines[0] = lines[0].replacen("• ", if self.expanded { "▾ " } else { "▸ " }, 1);
-        }
         (lines.join("\n"), revealable)
     }
 }

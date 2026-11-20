@@ -27,7 +27,6 @@ pub struct ToolRegion {
 pub struct Viewport {
     entries: Vec<VisibleEntry>,
     palette: Palette,
-    hovered: Option<String>,
 }
 
 impl Viewport {
@@ -73,12 +72,8 @@ impl Viewport {
                 }
                 if let EntryKind::Tool { failed, compact } = entry.kind {
                     let text = text.to_string();
-                    let color = if index == 0 {
-                        if failed {
-                            palette.warning
-                        } else {
-                            palette.accent
-                        }
+                    let color = if index == 0 && failed {
+                        palette.warning
                     } else if text.starts_with("    + ") {
                         palette.success
                     } else if text.starts_with("    - ") {
@@ -153,7 +148,6 @@ impl Viewport {
         Self {
             entries: visible,
             palette,
-            hovered: None,
         }
     }
     pub fn tool_regions(&self, area: Rect) -> Vec<ToolRegion> {
@@ -174,11 +168,6 @@ impl Viewport {
             })
             .collect()
     }
-
-    pub fn with_hover(mut self, id: Option<String>) -> Self {
-        self.hovered = id;
-        self
-    }
 }
 
 impl Widget for Viewport {
@@ -197,10 +186,7 @@ impl Widget for Viewport {
             }
             entry.paragraph.render(translate(entry.body), buffer);
             if let Some(tool) = entry.tool {
-                let hovered = tool.expandable && self.hovered.as_deref() == Some(tool.id.as_str());
-                let background = if hovered {
-                    self.palette.selection
-                } else if tool.expanded {
+                let background = if tool.expanded {
                     self.palette.input().bg.unwrap_or(self.palette.panel)
                 } else {
                     self.palette.bg

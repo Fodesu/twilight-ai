@@ -29,10 +29,8 @@ impl ToolInteraction {
         })
     }
 
-    pub fn move_pointer(&mut self, point: Position) -> bool {
-        let previous = self.hovered().map(str::to_owned);
+    pub fn move_pointer(&mut self, point: Position) {
         self.pointer = Some(point);
-        previous.as_deref() != self.hovered()
     }
 
     pub fn tool_at(&self, point: Position) -> Option<&str> {

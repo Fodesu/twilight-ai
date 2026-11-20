@@ -50,8 +50,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
             .transcript
             .viewport(content.width, content.height, palette);
         app.tool_interaction.regions = viewport.tool_regions(content);
-        let hovered = app.tool_interaction.hovered().map(str::to_owned);
-        frame.render_widget(viewport.with_hover(hovered), content);
+        frame.render_widget(viewport, content);
     }
     if !app.approvals.is_empty() {
         app.approval_pane

@@ -963,11 +963,11 @@ fn streaming_retries_and_snapshot_replays_reconcile_by_step() {
 }
 
 #[tokio::test]
-async fn tool_blocks_highlight_and_toggle_from_their_entire_visible_area() {
+async fn tool_blocks_use_distinct_colors_and_toggle_without_hover_highlighting() {
     let rpc = Rpc::new("http://127.0.0.1:1".into()).unwrap();
     let (tx, _rx) = mpsc::channel(8);
     for theme in Theme::ALL {
-        for (width, height) in [(100, 30), (32, 18), (8, 10)] {
+        for (width, height) in [(100, 30), (32, 18), (8, 14)] {
             let mut app = App {
                 theme,
                 ..App::default()
@@ -990,6 +990,10 @@ async fn tool_blocks_highlight_and_toggle_from_their_entire_visible_area() {
                 row,
                 modifiers: KeyModifiers::NONE,
             };
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let frame = terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+            let idle = frame.buffer.clone();
+            app.dirty = false;
             input::handle_mouse(
                 &mut app,
                 mouse(MouseEventKind::Moved, point),
@@ -997,24 +1001,27 @@ async fn tool_blocks_highlight_and_toggle_from_their_entire_visible_area() {
                 "fixture",
                 &tx,
             );
-            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            assert!(!app.dirty);
             let frame = terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
             let buffer = frame.buffer;
+            assert_eq!(buffer, &idle);
             for y in block.y..block.bottom() {
                 for x in block.x..block.right() {
                     assert_eq!(
                         buffer[(x, y)].bg,
-                        theme.palette().selection,
+                        theme.palette().bg,
                         "{theme:?} {width}x{height}, ({x}, {y}), {:?}",
                         buffer[(x, y)]
                     );
                 }
             }
-            assert_eq!(buffer[(block.x, block.y)].fg, theme.palette().accent);
-            assert_ne!(
-                buffer[(block.x, block.bottom())].bg,
-                theme.palette().selection
-            );
+            assert_eq!(buffer[(block.x, block.y)].symbol(), "•");
+            assert_eq!(buffer[(block.x, block.y)].fg, theme.palette().muted);
+            let reply = (0..height)
+                .find(|y| buffer[(block.x, *y)].symbol() == "R")
+                .unwrap();
+            assert_eq!(buffer[(block.x, reply)].fg, theme.palette().text);
+            assert_ne!(theme.palette().muted, theme.palette().text);
             input::handle_mouse(
                 &mut app,
                 mouse(MouseEventKind::Down(MouseButton::Left), point),
@@ -1040,8 +1047,20 @@ async fn tool_blocks_highlight_and_toggle_from_their_entire_visible_area() {
                 buffer[(block.right() - 1, block.y)].bg,
                 theme.palette().input().bg.unwrap()
             );
-            // The header is above the viewport. Any visible output row still collapses it.
+            let expanded = buffer.clone();
             let point = (block.right() - 1, block.bottom() - 1);
+            app.dirty = false;
+            input::handle_mouse(
+                &mut app,
+                mouse(MouseEventKind::Moved, point),
+                &rpc,
+                "fixture",
+                &tx,
+            );
+            assert!(!app.dirty);
+            let frame = terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+            assert_eq!(frame.buffer, &expanded);
+            // The header is above the viewport. Any visible output row still collapses it.
             input::handle_mouse(
                 &mut app,
                 mouse(MouseEventKind::Down(MouseButton::Left), point),
@@ -1050,7 +1069,7 @@ async fn tool_blocks_highlight_and_toggle_from_their_entire_visible_area() {
                 &tx,
             );
             let collapsed = render(&mut app, width, height);
-            assert!(collapsed.contains("▸"));
+            assert!(collapsed.contains("•"));
             assert!(!collapsed.contains("Show more") && !collapsed.contains("Hide"));
             assert!(!app.tool_interaction.regions[0].expanded);
             let block = app.tool_interaction.regions[0].body;
@@ -1117,7 +1136,7 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
         ]});
         apply(&mut app, done.clone());
         let compact = render(&mut app, 100, 40);
-        assert_eq!(compact.matches("▸ Explored").count(), 1);
+        assert_eq!(compact.matches("• Explored").count(), 1);
         assert_eq!(compact.matches("cargo check").count(), 1);
         assert!(compact.contains("exit 2") && compact.contains("+2 lines"));
         assert!(compact.contains("FIVE") && !compact.lines().any(|line| line.trim() == "one"));
