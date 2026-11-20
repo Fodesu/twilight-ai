@@ -1,5 +1,52 @@
-use crossterm::{cursor::SetCursorStyle, event, execute};
-use std::io;
+use crossterm::{
+    cursor::{DisableBlinking, SetCursorStyle},
+    event, execute,
+};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
+
+const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
+
+pub(super) struct CursorBlink {
+    pub visible: bool,
+    next_toggle: Option<Instant>,
+}
+
+impl Default for CursorBlink {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            next_toggle: None,
+        }
+    }
+}
+
+impl CursorBlink {
+    pub fn reset(&mut self, now: Instant) {
+        self.visible = true;
+        self.next_toggle = Some(now + CURSOR_BLINK_INTERVAL);
+    }
+
+    pub fn tick(&mut self, focused: bool, now: Instant) -> bool {
+        if !focused {
+            self.next_toggle = None;
+            self.visible = true;
+            return false;
+        }
+        let Some(deadline) = self.next_toggle else {
+            self.reset(now);
+            return false;
+        };
+        if now < deadline {
+            return false;
+        }
+        self.visible = !self.visible;
+        self.next_toggle = Some(now + CURSOR_BLINK_INTERVAL);
+        true
+    }
+}
 
 /// Restores input modes on normal exit, RPC errors, and unwinding.
 pub(super) struct InputModes {
@@ -15,7 +62,8 @@ impl InputModes {
             io::stdout(),
             event::EnableBracketedPaste,
             event::EnableMouseCapture,
-            SetCursorStyle::BlinkingBar
+            DisableBlinking,
+            SetCursorStyle::SteadyBlock
         )?;
         // Unsupported terminals ignore the progressive keyboard escape code.
         // Legacy transports still provide Ctrl+W and Ctrl+U editing sequences.

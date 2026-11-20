@@ -56,6 +56,7 @@ struct App {
     tool_interaction: tools::ToolInteraction,
     seen: HashSet<String>,
     editor: Editor,
+    cursor_blink: terminal::CursorBlink,
     history: Vec<String>,
     history_index: usize,
     draft: String,
@@ -380,6 +381,10 @@ pub async fn run(
             app.notice_until = None;
             app.dirty = true;
         }
+        app.dirty |= app.cursor_blink.tick(
+            !app.warnings.open && app.approvals.is_empty(),
+            Instant::now(),
+        );
         if app.dirty {
             std::io::stdout().sync_update(|_| {
                 terminal
@@ -396,6 +401,7 @@ pub async fn run(
             Event::Resize(_, _) => app.dirty = true,
             Event::Paste(text) if !app.warnings.open && app.approvals.is_empty() => {
                 app.editor.insert(&text);
+                app.cursor_blink.reset(Instant::now());
                 app.dirty = true;
             }
             Event::Mouse(mouse) => input::handle_mouse(&mut app, mouse, &rpc, &session, &tx),
@@ -403,6 +409,9 @@ pub async fn run(
                 if key.kind == KeyEventKind::Press || key.kind == KeyEventKind::Repeat =>
             {
                 input::handle_key(&mut app, key, &rpc, &session, &tx);
+                if !app.warnings.open && app.approvals.is_empty() {
+                    app.cursor_blink.reset(Instant::now());
+                }
                 app.dirty = true;
             }
             _ => {}

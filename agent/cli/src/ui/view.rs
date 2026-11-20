@@ -147,7 +147,12 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
         )),
         inner,
     );
-    if inner.width > 0 && inner.height > 0 && !app.warnings.open && app.approvals.is_empty() {
+    if inner.width > 0
+        && inner.height > 0
+        && !app.warnings.open
+        && app.approvals.is_empty()
+        && app.cursor_blink.visible
+    {
         frame.set_cursor_position((
             inner.x + (column - x_scroll) as u16,
             inner.y + (row - y_scroll) as u16,
