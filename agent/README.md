@@ -21,16 +21,19 @@ fencing, and context compaction. Presentation state stays in the client. The
 application reuses Core's filestore and the executable adapters currently in
 `agentcore/testutil/local` and `agentcore/testutil/sdkconv`.
 
-The initial service uses `google.protobuf.Struct` payloads and the Connect Go
-library. Rust implements the Connect JSON envelope, including fragmented stream
-frames. The proto declares the service paths. Requests carry camelCase fields.
-Payload fields currently rely on server validation and feature tests. Typed
-protobuf messages and generated clients are a follow-up protocol improvement.
+The service uses typed protobuf request and response messages over Connect RPC.
+Go generates the server-side messages from the proto, and the Rust CLI generates
+its Connect client at build time with the official Rust ConnectRPC runtime.
+Stable RPC fields have concrete types. Open-ended tool arguments and provider
+usage metadata use nested `google.protobuf.Struct` values. The local application
+keeps its internal map-based handlers, with conversion confined to the Connect
+boundary.
 
 ## Build and start
 
 Use the Go version required by the repository and Rust 1.89 or newer.
-Install `ast-grep` and `rg` on the daemon's PATH.
+Install `ast-grep` and `rg` on the daemon's PATH. Building the Rust CLI also
+requires `protoc` on `PATH`.
 The local process and file-lock adapters target macOS and Linux.
 
 ```sh

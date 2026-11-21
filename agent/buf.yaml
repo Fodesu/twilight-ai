@@ -4,11 +4,6 @@ modules:
 lint:
   use:
     - STANDARD
-  # The initial transport uses Struct payloads through the Connect JSON codec.
-  except:
-    - RPC_REQUEST_RESPONSE_UNIQUE
-    - RPC_REQUEST_STANDARD_NAME
-    - RPC_RESPONSE_STANDARD_NAME
 breaking:
   use:
     - FILE

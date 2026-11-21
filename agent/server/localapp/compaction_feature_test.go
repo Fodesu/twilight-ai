@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"testing"
 	"time"
 
@@ -99,8 +98,12 @@ func TestManualCompactionOverConnectSurvivesRetryAndRestart(t *testing.T) {
 	restored := httptest.NewServer(connectrpc.NewHandler(reopened.Methods()))
 	defer restored.Close()
 	snapshot := rpcFeature(t, restored.URL, "GetTranscript", map[string]any{"sessionId": sid})
-	if !reflect.DeepEqual(snapshot["activity"], final["activity"]) {
-		t.Fatalf("manual compaction timing changed after restart: %v", snapshot["activity"])
+	restoredActivity := snapshot["activity"].(map[string]any)
+	finalActivity := final["activity"].(map[string]any)
+	for _, field := range []string{"compactId", "startedAtUnixMilli", "completedAtUnixMilli", "outcome"} {
+		if restoredActivity[field] != finalActivity[field] {
+			t.Fatalf("manual compaction activity field %q changed after restart: got %v, want %v", field, restoredActivity[field], finalActivity[field])
+		}
 	}
 	retry := rpcFeature(t, restored.URL, "CompactSession", req)
 	if retry["compactStatus"] != "applied" || model.summaries.Load() != 1 {

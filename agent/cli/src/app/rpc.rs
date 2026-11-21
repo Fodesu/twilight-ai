@@ -1,11 +1,17 @@
-use anyhow::{Context, Result, bail};
-use reqwest::Client;
+use anyhow::{Context, Result, anyhow};
+use connectrpc::{
+    ConnectError, ErrorCode,
+    client::{CallOptions, ClientConfig, HttpClient},
+};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
-const SERVICE: &str = "/twilight.agent.v1.AgentService";
-const MAX_FRAME: usize = 8 * 1024 * 1024;
+use crate::proto::twilight::agent::v1::{
+    AgentServiceClient, WatchSessionRequest, WatchSessionResponse,
+};
+
+const MAX_MESSAGE_SIZE: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub struct WatchOptions {
@@ -62,50 +68,107 @@ impl RpcMethod {
 
 #[derive(Clone)]
 pub struct Rpc {
-    client: Client,
-    endpoint: String,
+    client: AgentServiceClient<HttpClient>,
 }
 
 impl Rpc {
     pub fn new(endpoint: String) -> Result<Self> {
+        let endpoint = endpoint.trim_end_matches('/').to_owned();
+        let parsed = url::Url::parse(&endpoint).context("invalid RPC endpoint")?;
+        let uri = endpoint.parse().context("invalid RPC endpoint")?;
+        let transport = if parsed.scheme() == "https" {
+            let roots =
+                rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            let tls = rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            HttpClient::with_tls(Arc::new(tls))
+        } else {
+            HttpClient::plaintext()
+        };
+        let config = ClientConfig::new(uri)
+            .json()
+            .with_default_max_message_size(MAX_MESSAGE_SIZE);
         Ok(Self {
-            client: Client::builder()
-                // The daemon is a direct local connection, independent of
-                // provider or operating-system HTTP proxy settings.
-                .no_proxy()
-                .connect_timeout(Duration::from_secs(3))
-                .build()?,
-            endpoint: endpoint.trim_end_matches('/').to_owned(),
+            client: AgentServiceClient::new(transport, config),
         })
     }
 
     pub async fn call(&self, method: RpcMethod, body: Value) -> Result<Value> {
-        let method = method.as_str();
-        let response = self
-            .client
-            .post(format!("{}{SERVICE}/{method}", self.endpoint))
-            .header("content-type", "application/json")
-            .header("connect-protocol-version", "1")
-            .timeout(Duration::from_secs(30))
-            .json(&body)
-            .send()
-            .await
-            .context("could not reach the local agent server")?;
-        let status = response.status();
-        if status == reqwest::StatusCode::NOT_FOUND {
-            bail!("agentd does not support {method}. Restart agentd with the current binary.");
+        let options = CallOptions::default()
+            .with_timeout(Duration::from_secs(30))
+            .with_max_message_size(MAX_MESSAGE_SIZE);
+
+        macro_rules! unary {
+            ($rpc:ident, $request:ty) => {{
+                let request: $request =
+                    serde_json::from_value(body.clone()).context("invalid Connect request")?;
+                match self.client.$rpc(request, options.clone()).await {
+                    Ok(response) => serde_json::to_value(response.into_owned())
+                        .context("invalid Connect RPC response")
+                        .map(|mut value| {
+                            normalize_response(method, &mut value);
+                            value
+                        }),
+                    Err(error) => Err(rpc_error(method.as_str(), error)),
+                }
+            }};
         }
-        let value: Value = response
-            .json()
-            .await
-            .with_context(|| format!("invalid Connect RPC response ({status})"))?;
-        if !status.is_success() {
-            bail!(
-                "{} ({status})",
-                value["message"].as_str().unwrap_or("agent request failed")
-            );
+
+        match method {
+            RpcMethod::SetSessionTitle => unary!(
+                set_session_title_with_options,
+                crate::proto::twilight::agent::v1::SetSessionTitleRequest
+            ),
+            RpcMethod::GenerateSessionTitle => unary!(
+                generate_session_title_with_options,
+                crate::proto::twilight::agent::v1::GenerateSessionTitleRequest
+            ),
+            RpcMethod::ListModels => unary!(
+                list_models_with_options,
+                crate::proto::twilight::agent::v1::ListModelsRequest
+            ),
+            RpcMethod::GetSessionSettings => unary!(
+                get_session_settings_with_options,
+                crate::proto::twilight::agent::v1::GetSessionSettingsRequest
+            ),
+            RpcMethod::SetSessionSettings => unary!(
+                set_session_settings_with_options,
+                crate::proto::twilight::agent::v1::SetSessionSettingsRequest
+            ),
+            RpcMethod::GetStatus => unary!(
+                get_status_with_options,
+                crate::proto::twilight::agent::v1::GetStatusRequest
+            ),
+            RpcMethod::ListSessions => unary!(
+                list_sessions_with_options,
+                crate::proto::twilight::agent::v1::ListSessionsRequest
+            ),
+            RpcMethod::CreateSession => unary!(
+                create_session_with_options,
+                crate::proto::twilight::agent::v1::CreateSessionRequest
+            ),
+            RpcMethod::GetTranscript => unary!(
+                get_transcript_with_options,
+                crate::proto::twilight::agent::v1::GetTranscriptRequest
+            ),
+            RpcMethod::SendMessage => unary!(
+                send_message_with_options,
+                crate::proto::twilight::agent::v1::SendMessageRequest
+            ),
+            RpcMethod::CompactSession => unary!(
+                compact_session_with_options,
+                crate::proto::twilight::agent::v1::CompactSessionRequest
+            ),
+            RpcMethod::CancelTurn => unary!(
+                cancel_turn_with_options,
+                crate::proto::twilight::agent::v1::CancelTurnRequest
+            ),
+            RpcMethod::RespondToTool => unary!(
+                respond_to_tool_with_options,
+                crate::proto::twilight::agent::v1::RespondToToolRequest
+            ),
         }
-        Ok(value)
     }
 
     pub async fn list_sessions(&self) -> Result<Value> {
@@ -185,8 +248,6 @@ impl Rpc {
         }
     }
 
-    // Connect server streams use a flag byte and a big-endian u32 length.
-    // Decode across arbitrary HTTP chunk boundaries and bound frame memory.
     pub async fn watch(
         &self,
         session: &str,
@@ -194,62 +255,99 @@ impl Rpc {
         options: WatchOptions,
         tx: &mpsc::Sender<Result<Value, String>>,
     ) -> Result<()> {
-        let json = serde_json::to_vec(
-            &serde_json::json!({"sessionId": session, "offset": offset, "includePending":options.include_pending, "includeTurnCompletions":options.include_turn_completions}),
-        )?;
-        let mut body = vec![0];
-        body.extend_from_slice(&(json.len() as u32).to_be_bytes());
-        body.extend_from_slice(&json);
-        let mut response = self
+        let request: WatchSessionRequest = serde_json::from_value(json!({
+            "sessionId": session,
+            "offset": offset,
+            "includePending": options.include_pending,
+            "includeTurnCompletions": options.include_turn_completions,
+        }))
+        .context("invalid WatchSession request")?;
+        let stream_options = CallOptions::default().with_max_message_size(MAX_MESSAGE_SIZE);
+        let mut stream = self
             .client
-            .post(format!("{}{SERVICE}/WatchSession", self.endpoint))
-            .header("content-type", "application/connect+json")
-            .header("connect-protocol-version", "1")
-            .body(body)
-            .send()
-            .await?;
-        if !response.status().is_success() {
-            bail!(
-                "watch failed ({}) {}",
-                response.status(),
-                response.text().await?
-            );
-        }
-        let mut buffer = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            buffer.extend_from_slice(&chunk);
-            let mut consumed = 0;
-            while buffer.len().saturating_sub(consumed) >= 5 {
-                let flags = buffer[consumed];
-                let length =
-                    u32::from_be_bytes(buffer[consumed + 1..consumed + 5].try_into()?) as usize;
-                if length > MAX_FRAME {
-                    bail!("Connect frame exceeds 8 MiB");
-                }
-                if buffer.len() - consumed < length + 5 {
-                    break;
-                }
-                if flags & 1 != 0 {
-                    bail!("unexpected compressed Connect frame");
-                }
-                let value: Value =
-                    serde_json::from_slice(&buffer[consumed + 5..consumed + 5 + length])?;
-                consumed += 5 + length;
-                if flags & 2 != 0 {
-                    if !value["error"].is_null() {
-                        bail!("{}", value["error"]);
-                    }
-                    return Ok(());
-                }
-                if tx.send(Ok(value)).await.is_err() {
-                    return Ok(());
-                }
+            .watch_session_with_options(request, stream_options)
+            .await
+            .map_err(|error| rpc_error("WatchSession", error))?;
+        while let Some(frame) = stream
+            .message::<WatchSessionResponse>()
+            .await
+            .map_err(|error| rpc_error("WatchSession", error))?
+        {
+            let mut value = serde_json::to_value(frame.to_owned_message())
+                .context("invalid Connect stream response")?;
+            let event = value
+                .as_object_mut()
+                .context("invalid WatchSession response")?;
+            let event_type = event
+                .get("type")
+                .and_then(Value::as_str)
+                .context("missing WatchSession event type")?
+                .to_owned();
+            let nested = event
+                .remove(match event_type.as_str() {
+                    "snapshot" => "snapshot",
+                    "progress" => "progress",
+                    _ => anyhow::bail!("unknown WatchSession event type"),
+                })
+                .context("missing WatchSession event payload")?;
+            let mut flattened = nested
+                .as_object()
+                .context("invalid WatchSession event payload")?
+                .clone();
+            flattened.insert("type".to_owned(), Value::String(event_type));
+            value = Value::Object(flattened);
+            if value["type"] == "snapshot" {
+                normalize_transcript(&mut value);
             }
-            buffer.drain(..consumed);
-            if buffer.len() > MAX_FRAME + 5 {
-                bail!("Connect buffer exceeds frame limit");
+            if tx.send(Ok(value)).await.is_err() {
+                return Ok(());
             }
         }
-        bail!("agent stream disconnected")
+        Ok(())
     }
+}
+
+fn normalize_response(method: RpcMethod, value: &mut Value) {
+    match method {
+        RpcMethod::ListModels => ensure_array(value, "models"),
+        RpcMethod::ListSessions => ensure_array(value, "sessions"),
+        RpcMethod::GetTranscript => normalize_transcript(value),
+        _ => {}
+    }
+}
+
+fn normalize_transcript(value: &mut Value) {
+    for field in ["entries", "responses", "compactions", "backgroundShells"] {
+        ensure_array(value, field);
+    }
+    if let Some(entries) = value["entries"].as_array_mut() {
+        for entry in entries {
+            ensure_array(entry, "calls");
+        }
+    }
+    ensure_array(&mut value["inbox"], "items");
+    ensure_array(&mut value["activity"], "toolNames");
+}
+
+fn ensure_array(value: &mut Value, field: &str) {
+    let object = match value {
+        Value::Object(object) => object,
+        _ => return,
+    };
+    if !object.contains_key(field) {
+        object.insert(field.to_owned(), Value::Array(Vec::new()));
+    }
+}
+
+fn rpc_error(method: &str, error: ConnectError) -> anyhow::Error {
+    if error.code == ErrorCode::NotFound {
+        return anyhow!(
+            "agentd does not support {method}. Restart agentd with the current binary."
+        );
+    }
+    anyhow!(
+        "{} ({})",
+        error.message.as_deref().unwrap_or("agent request failed"),
+        error.code.as_str()
+    )
 }

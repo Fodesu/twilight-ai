@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	agentv1 "github.com/felinics/twilight/agent/gen/twilight/agent/v1"
 	"github.com/felinics/twilight/agent/server/connectrpc"
 	"github.com/felinics/twilight/provider/openai/completions"
 	"github.com/felinics/twilight/sdk"
-	"google.golang.org/protobuf/types/known/structpb"
 )
 
 func TestProviderStreamOverConnect(t *testing.T) {
@@ -61,9 +61,8 @@ func TestProviderStreamOverConnect(t *testing.T) {
 	rpcFeature(t, server.URL, "SendMessage", map[string]any{"sessionId": sid, "text": "greet"})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	client := connect.NewClient[structpb.Struct, structpb.Struct](http.DefaultClient, server.URL+"/twilight.agent.v1.AgentService/WatchSession", connect.WithProtoJSON())
-	msg, _ := structpb.NewStruct(map[string]any{"sessionId": sid})
-	stream, err := client.CallServerStream(ctx, connect.NewRequest(msg))
+	client := connect.NewClient[agentv1.WatchSessionRequest, agentv1.WatchSessionResponse](http.DefaultClient, server.URL+"/twilight.agent.v1.AgentService/WatchSession", connect.WithProtoJSON())
+	stream, err := client.CallServerStream(ctx, connect.NewRequest(&agentv1.WatchSessionRequest{SessionId: sid}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +70,7 @@ func TestProviderStreamOverConnect(t *testing.T) {
 	sawProgress, sawFinal := false, false
 	var progressStep string
 	for stream.Receive() {
-		value := stream.Msg().AsMap()
+		value := watchFeatureMap(t, stream.Msg())
 		if value["type"] == "progress" && value["kind"] == "model_text_delta" {
 			sawProgress = true
 			step, _ := value["stepId"].(string)

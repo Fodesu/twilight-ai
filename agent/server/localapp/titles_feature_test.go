@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	agentv1 "github.com/felinics/twilight/agent/gen/twilight/agent/v1"
 	"github.com/felinics/twilight/agent/server/connectrpc"
 	"github.com/felinics/twilight/provider/openai/completions"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -150,9 +151,8 @@ func TestSessionTitlesOverConnect(t *testing.T) {
 	}
 
 	// Idle watchers receive title-only changes without new chat events.
-	watchClient := connect.NewClient[structpb.Struct, structpb.Struct](http.DefaultClient, server.URL+"/twilight.agent.v1.AgentService/WatchSession", connect.WithProtoJSON())
-	watchMsg, _ := structpb.NewStruct(request)
-	stream, err := watchClient.CallServerStream(ctx, connect.NewRequest(watchMsg))
+	watchClient := connect.NewClient[agentv1.WatchSessionRequest, agentv1.WatchSessionResponse](http.DefaultClient, server.URL+"/twilight.agent.v1.AgentService/WatchSession", connect.WithProtoJSON())
+	stream, err := watchClient.CallServerStream(ctx, connect.NewRequest(&agentv1.WatchSessionRequest{SessionId: sid}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,10 @@ func TestSessionTitlesOverConnect(t *testing.T) {
 		t.Fatalf("initial watch: %v", stream.Err())
 	}
 	rpcFeature(t, server.URL, "SetSessionTitle", map[string]any{"sessionId": sid, "title": "Watch 更新"})
-	if !stream.Receive() || stream.Msg().AsMap()["title"] != "Watch 更新" {
+	if !stream.Receive() {
+		t.Fatalf("title-only watch update: %v", stream.Err())
+	}
+	if stream.Msg().Snapshot.Title != "Watch 更新" {
 		t.Fatalf("title-only watch update: %v", stream.Err())
 	}
 }

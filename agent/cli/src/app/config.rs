@@ -100,7 +100,7 @@ impl Config {
             if name == "base_url" && value.is_empty() {
                 continue;
             }
-            let url = reqwest::Url::parse(value).with_context(|| format!("invalid {name}"))?;
+            let url = url::Url::parse(value).with_context(|| format!("invalid {name}"))?;
             anyhow::ensure!(
                 matches!(url.scheme(), "http" | "https")
                     && url.host_str().is_some()

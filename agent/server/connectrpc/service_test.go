@@ -7,29 +7,25 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	"google.golang.org/protobuf/types/known/structpb"
+	agentv1 "github.com/felinics/twilight/agent/gen/twilight/agent/v1"
 )
 
 func TestConnectStatusRoundTrip(t *testing.T) {
 	handler := NewHandler(Methods{GetStatus: func(_ context.Context, request map[string]any) (map[string]any, error) {
-		if request["client"] != "twilight" {
-			t.Fatalf("client = %v", request["client"])
+		if len(request) != 0 {
+			t.Fatalf("request = %v", request)
 		}
-		return map[string]any{"ready": true, "version": "v1"}, nil
+		return map[string]any{"status": "ready", "version": "v1", "uptimeSeconds": 12.5}, nil
 	}})
 	server := httptest.NewServer(handler)
 	defer server.Close()
-	client := connect.NewClient[structpb.Struct, structpb.Struct](http.DefaultClient,
+	client := connect.NewClient[agentv1.GetStatusRequest, agentv1.GetStatusResponse](http.DefaultClient,
 		server.URL+"/twilight.agent.v1.AgentService/GetStatus")
-	request, err := structpb.NewStruct(map[string]any{"client": "twilight"})
+	response, err := client.CallUnary(context.Background(), connect.NewRequest(&agentv1.GetStatusRequest{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := client.CallUnary(context.Background(), connect.NewRequest(request))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.Msg.AsMap()["ready"] != true || response.Msg.AsMap()["version"] != "v1" {
-		t.Fatalf("response = %v", response.Msg.AsMap())
+	if response.Msg.Status != "ready" || response.Msg.Version != "v1" || response.Msg.UptimeSeconds != 12.5 {
+		t.Fatalf("response = %v", response.Msg)
 	}
 }

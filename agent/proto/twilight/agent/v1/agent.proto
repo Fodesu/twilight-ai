@@ -6,22 +6,260 @@ option go_package = "github.com/felinics/twilight/agent/gen/twilight/agent/v1;ag
 
 import "google/protobuf/struct.proto";
 
-// AgentService is the local application boundary. Requests and responses are
-// Struct values so Go and Rust clients can evolve optional UI fields without
-// coupling the durable Agent Core event schema to presentation concerns.
+message SetSessionTitleRequest {
+  string session_id = 1;
+  string title = 2;
+}
+message SetSessionTitleResponse {
+  string session_id = 1;
+  string title = 2;
+  double title_revision = 3;
+}
+message GenerateSessionTitleRequest {
+  string session_id = 1;
+  bool force = 2;
+}
+message GenerateSessionTitleResponse {
+  string session_id = 1;
+  string title = 2;
+  double title_revision = 3;
+  string warning = 4;
+}
+message ListModelsRequest {}
+message ListModelsResponse {
+  repeated ModelInfo models = 1;
+  string provider = 2;
+  string warning = 3;
+  string fetched_at = 4;
+  bool refreshing = 5;
+  bool stale = 6;
+}
+message ModelInfo {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+}
+message GetSessionSettingsRequest {
+  string session_id = 1;
+}
+message GetSessionSettingsResponse {
+  string model = 1;
+  string effort = 2;
+  string permission_mode = 3;
+  string provider = 4;
+  bool configurable = 5;
+}
+message SetSessionSettingsRequest {
+  string session_id = 1;
+  optional string model = 2;
+  optional string effort = 3;
+  optional string permission_mode = 4;
+}
+message SetSessionSettingsResponse {
+  string model = 1;
+  string effort = 2;
+  string permission_mode = 3;
+  string provider = 4;
+  bool configurable = 5;
+}
+message GetStatusRequest {}
+message GetStatusResponse {
+  string status = 1;
+  string version = 2;
+  double uptime_seconds = 3;
+  bool provider_configured = 4;
+  string workspace = 5;
+}
+message ListSessionsRequest {
+  string after = 1;
+  uint32 limit = 2;
+}
+message ListSessionsResponse {
+  repeated SessionSummary sessions = 1;
+  string next = 2;
+  bool has_more = 3;
+}
+message SessionSummary {
+  string session_id = 1;
+  double created_at_unix_milli = 2;
+  string title = 3;
+}
+message CreateSessionRequest {}
+message CreateSessionResponse {
+  string session_id = 1;
+}
+message GetTranscriptRequest {
+  string session_id = 1;
+  uint32 offset = 2;
+  uint32 limit = 3;
+  optional bool include_pending = 4;
+  bool include_turn_completions = 5;
+}
+message GetTranscriptResponse {
+  string session_id = 1;
+  repeated TranscriptEntry entries = 2;
+  uint32 next_offset = 3;
+  bool has_more = 4;
+  string status = 5;
+  repeated ToolApproval responses = 6;
+  string error = 7;
+  bool error_in_history = 8;
+  double revision = 9;
+  SessionSettings settings = 10;
+  string title = 11;
+  double title_revision = 12;
+  TurnActivity activity = 13;
+  repeated CompactionActivity compactions = 14;
+  InboxSnapshot inbox = 15;
+  repeated BackgroundShell background_shells = 16;
+}
+message TranscriptEntry {
+  string kind = 1;
+  string id = 2;
+  string text = 3;
+  double commit = 4;
+  uint32 index = 5;
+  string status = 6;
+  string call_id = 7;
+  repeated ToolCall calls = 8;
+  google.protobuf.Struct usage = 9;
+  string compact_id = 10;
+  TurnActivity activity = 11;
+}
+message ToolCall {
+  string call_id = 1;
+  string provider_call_id = 2;
+  string name = 3;
+  google.protobuf.Struct input = 4;
+}
+message ToolApproval {
+  string turn_id = 1;
+  string step_id = 2;
+  string call_id = 3;
+  string id = 4;
+  string kind = 5;
+  google.protobuf.Struct payload = 6;
+}
+message SessionSettings {
+  string model = 1;
+  string effort = 2;
+  string permission_mode = 3;
+  string provider = 4;
+  bool configurable = 5;
+}
+message TurnActivity {
+  string turn_id = 1;
+  string compact_id = 2;
+  double started_at_unix_milli = 3;
+  optional double completed_at_unix_milli = 4;
+  string outcome = 5;
+  string phase = 6;
+  repeated string tool_names = 7;
+  string step_id = 8;
+}
+message CompactionActivity {
+  string id = 1;
+  string status = 2;
+  string text = 3;
+}
+message InboxSnapshot {
+  repeated InboxItem items = 1;
+  uint32 total = 2;
+}
+message InboxItem {
+  string id = 1;
+  string kind = 2;
+  string text = 3;
+  string placement = 4;
+  string status = 5;
+  double commit = 6;
+  uint32 index = 7;
+  string error = 8;
+  LedgerPosition position = 9;
+}
+message LedgerPosition {
+  uint64 commit = 1;
+  uint32 index = 2;
+}
+message BackgroundShell {
+  string id = 1;
+  string command = 2;
+  string status = 3;
+  string output = 4;
+  double started_at = 5;
+  double ended_at = 6;
+  optional int32 exit_code = 7;
+  double elapsed_seconds = 8;
+}
+message SendMessageRequest {
+  string session_id = 1;
+  string text = 2;
+  string input_id = 3;
+  string placement = 4;
+}
+message SendMessageResponse {
+  string input_id = 1;
+  string status = 2;
+}
+message CompactSessionRequest {
+  string session_id = 1;
+  optional string compact_id = 2;
+}
+message CompactSessionResponse {
+  string compact_id = 1;
+  string compact_status = 2;
+}
+message WatchSessionRequest {
+  string session_id = 1;
+  uint32 offset = 2;
+  optional bool include_pending = 3;
+  bool include_turn_completions = 4;
+}
+message WatchSessionResponse {
+  string type = 1;
+  GetTranscriptResponse snapshot = 2;
+  ProgressEvent progress = 3;
+}
+message ProgressEvent {
+  string effect = 1;
+  string step_id = 2;
+  string owner_kind = 3;
+  string kind = 4;
+  double sequence = 5;
+  double generation = 6;
+  google.protobuf.Value payload = 7;
+}
+message CancelTurnRequest {
+  string session_id = 1;
+}
+message CancelTurnResponse {
+  bool stopped = 1;
+  uint32 withdrawn = 2;
+}
+message RespondToToolRequest {
+  string session_id = 1;
+  string response_id = 2;
+  optional bool approved = 3;
+}
+message RespondToToolResponse {
+  string status = 1;
+}
+
+// AgentService is the local application boundary. Its wire messages are
+// independent of the durable Agent Core event schema.
 service AgentService {
-  rpc SetSessionTitle(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc GenerateSessionTitle(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc ListModels(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc GetSessionSettings(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc SetSessionSettings(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc GetStatus(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc ListSessions(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc CreateSession(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc GetTranscript(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc SendMessage(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc CompactSession(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc WatchSession(google.protobuf.Struct) returns (stream google.protobuf.Struct);
-  rpc CancelTurn(google.protobuf.Struct) returns (google.protobuf.Struct);
-  rpc RespondToTool(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc SetSessionTitle(SetSessionTitleRequest) returns (SetSessionTitleResponse);
+  rpc GenerateSessionTitle(GenerateSessionTitleRequest) returns (GenerateSessionTitleResponse);
+  rpc ListModels(ListModelsRequest) returns (ListModelsResponse);
+  rpc GetSessionSettings(GetSessionSettingsRequest) returns (GetSessionSettingsResponse);
+  rpc SetSessionSettings(SetSessionSettingsRequest) returns (SetSessionSettingsResponse);
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+  rpc CreateSession(CreateSessionRequest) returns (CreateSessionResponse);
+  rpc GetTranscript(GetTranscriptRequest) returns (GetTranscriptResponse);
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+  rpc CompactSession(CompactSessionRequest) returns (CompactSessionResponse);
+  rpc WatchSession(WatchSessionRequest) returns (stream WatchSessionResponse);
+  rpc CancelTurn(CancelTurnRequest) returns (CancelTurnResponse);
+  rpc RespondToTool(RespondToToolRequest) returns (RespondToToolResponse);
 }

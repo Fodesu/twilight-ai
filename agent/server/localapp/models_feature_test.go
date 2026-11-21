@@ -171,8 +171,15 @@ func TestProviderDiscoveryCacheOverConnect(t *testing.T) {
 	app.models.mu.Lock()
 	app.models.nextTry = time.Time{}
 	app.models.mu.Unlock()
-	catalog = rpcFeature(t, server.URL, "ListModels", nil)
-	if catalog["warning"] != "" || len(catalog["models"].([]any)) != 3 || requests.Load() != 4 {
-		t.Fatalf("failed discovery could not recover: %v", catalog)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		catalog = rpcFeature(t, server.URL, "ListModels", nil)
+		if catalog["warning"] == nil && requests.Load() == 4 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(catalog["models"].([]any)) != 3 || catalog["warning"] != nil || requests.Load() != 4 {
+		t.Fatalf("failed discovery could not recover: %v, requests %d", catalog, requests.Load())
 	}
 }

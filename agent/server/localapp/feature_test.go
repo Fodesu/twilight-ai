@@ -14,8 +14,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	agentv1 "github.com/felinics/twilight/agent/gen/twilight/agent/v1"
 	"github.com/felinics/twilight/agent/server/connectrpc"
 	"github.com/felinics/twilight/sdk"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -139,6 +142,28 @@ func rpcFeature(t *testing.T, url, method string, req map[string]any) map[string
 		t.Fatal(err)
 	}
 	return response.Msg.AsMap()
+}
+func watchFeatureMap(t *testing.T, event *agentv1.WatchSessionResponse) map[string]any {
+	t.Helper()
+	var message proto.Message
+	switch event.Type {
+	case "snapshot":
+		message = event.Snapshot
+	case "progress":
+		message = event.Progress
+	default:
+		t.Fatalf("unknown WatchSession event type %q", event.Type)
+	}
+	raw, err := protojson.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value map[string]any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatal(err)
+	}
+	value["type"] = event.Type
+	return value
 }
 func awaitFeature(t *testing.T, app *App, sid string, predicate func(map[string]any) bool) map[string]any {
 	t.Helper()
@@ -310,10 +335,9 @@ func TestLargeTranscriptResumesThroughBoundedConnectPages(t *testing.T) {
 	// Race instrumentation substantially increases large JSON folding cost.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	client := connect.NewClient[structpb.Struct, structpb.Struct](http.DefaultClient,
+	client := connect.NewClient[agentv1.WatchSessionRequest, agentv1.WatchSessionResponse](http.DefaultClient,
 		server.URL+"/twilight.agent.v1.AgentService/WatchSession", connect.WithProtoJSON())
-	request, _ := structpb.NewStruct(map[string]any{"sessionId": sid})
-	stream, err := client.CallServerStream(ctx, connect.NewRequest(request))
+	stream, err := client.CallServerStream(ctx, connect.NewRequest(&agentv1.WatchSessionRequest{SessionId: sid}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +345,7 @@ func TestLargeTranscriptResumesThroughBoundedConnectPages(t *testing.T) {
 	seen := make(map[string]bool)
 	pages := 0
 	for stream.Receive() {
-		snapshot := stream.Msg().AsMap()
+		snapshot := watchFeatureMap(t, stream.Msg())
 		if snapshot["type"] != "snapshot" {
 			continue
 		}
@@ -338,7 +362,7 @@ func TestLargeTranscriptResumesThroughBoundedConnectPages(t *testing.T) {
 			}
 			seen[id] = true
 		}
-		if snapshot["hasMore"] == false {
+		if snapshot["hasMore"] != true {
 			break
 		}
 	}

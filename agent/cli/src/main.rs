@@ -1,5 +1,9 @@
 mod app;
 
+mod proto {
+    connectrpc::include_generated!();
+}
+
 pub(crate) use app::{activity, commands, config, daemon, rpc, theme, transcript, ui};
 
 use anyhow::{Context, Result, bail};
