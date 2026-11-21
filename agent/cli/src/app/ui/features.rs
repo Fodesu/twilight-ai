@@ -1115,7 +1115,7 @@ fn keyboard_help_replaces_footer_shortcuts_with_a_key_value_panel() {
         "Alt+Enter     Insert a newline",
         "↑ / ↓     Browse input history",
         "/             Search slash commands",
-        "Ctrl+O        Cycle the selected item",
+        "Ctrl+O        Expand or collapse",
     ] {
         assert!(help.contains(row), "missing {row:?} in {help}");
     }
@@ -2039,7 +2039,7 @@ async fn tool_blocks_use_distinct_colors_and_toggle_without_hover_highlighting()
             assert!(!app.dirty);
             let frame = terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
             assert_eq!(frame.buffer, &expanded);
-            // A second click advances to full output.
+            // The header is above the viewport. Any visible output row still collapses it.
             input::handle_mouse(
                 &mut app,
                 mouse(MouseEventKind::Down(MouseButton::Left), point),
@@ -2054,23 +2054,9 @@ async fn tool_blocks_use_distinct_colors_and_toggle_without_hover_highlighting()
                 "fixture",
                 &tx,
             );
-            render(&mut app, width, height);
-            assert!(app.item_interaction.regions[0].expanded);
-            input::handle_mouse(
-                &mut app,
-                mouse(MouseEventKind::Down(MouseButton::Left), point),
-                &rpc,
-                "fixture",
-                &tx,
-            );
-            input::handle_mouse(
-                &mut app,
-                mouse(MouseEventKind::Up(MouseButton::Left), point),
-                &rpc,
-                "fixture",
-                &tx,
-            );
-            render(&mut app, width, height);
+            let collapsed = render(&mut app, width, height);
+            assert!(collapsed.contains("•"));
+            assert!(!collapsed.contains("Show more") && !collapsed.contains("Hide"));
             assert!(!app.item_interaction.regions[0].expanded);
             let block = app.item_interaction.regions[0].body;
             // The separator below the block belongs to the transcript.
@@ -2170,15 +2156,6 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
             "session",
             &tx,
         );
-        let shell_full = render(&mut app, 100, 40);
-        assert!(shell_full.contains("one") && shell_full.contains("FIVE"));
-        input::handle_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
-            &rpc,
-            "session",
-            &tx,
-        );
         assert_eq!(render(&mut app, 100, 40), compact);
 
         let region = app
@@ -2223,31 +2200,6 @@ async fn tool_lifecycle_groups_exploration_updates_in_place_and_discloses_output
             .find(|region| region.id == crate::transcript::ItemId::Tool("r".into()))
             .unwrap()
             .body;
-        input::handle_mouse(
-            &mut app,
-            MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: block.x,
-                row: block.y,
-                modifiers: KeyModifiers::NONE,
-            },
-            &rpc,
-            "session",
-            &tx,
-        );
-        input::handle_mouse(
-            &mut app,
-            MouseEvent {
-                kind: MouseEventKind::Up(MouseButton::Left),
-                column: block.x,
-                row: block.y,
-                modifiers: KeyModifiers::NONE,
-            },
-            &rpc,
-            "session",
-            &tx,
-        );
-        assert!(render(&mut app, 100, 40).contains("READ_SECRET"));
         input::handle_mouse(
             &mut app,
             MouseEvent {

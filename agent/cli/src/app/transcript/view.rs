@@ -169,7 +169,7 @@ impl Viewport {
                     id: ItemId::Tool(activity.calls[0].id.clone()),
                     body: item_body,
                     expandable: entry.revealable,
-                    expanded: activity.disclosure.expanded(),
+                    expanded: activity.expanded,
                 })
                 .or_else(|| {
                     entry.compaction.as_ref().map(|compact| ItemRegion {
