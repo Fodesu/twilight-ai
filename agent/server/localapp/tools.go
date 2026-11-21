@@ -22,7 +22,6 @@ import (
 	"github.com/felinics/twilight/agentcore/testutil/local"
 	"github.com/felinics/twilight/agentcore/turn"
 	"github.com/felinics/twilight/agentcore/turn/effect"
-	"github.com/felinics/twilight/agentcore/turn/loop"
 	"github.com/felinics/twilight/sdk"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -41,26 +40,6 @@ type workspaceTools struct {
 	onComplete     func(backgroundShellCompletion)
 }
 
-type backgroundShell struct {
-	id       string
-	session  string
-	command  string
-	started  time.Time
-	ended    time.Time
-	exitCode *int
-	output   *boundedOutput
-	file     *os.File
-	process  *os.Process
-	done     chan struct{}
-}
-
-type backgroundShellCompletion struct {
-	ID       string
-	Session  string
-	Command  string
-	Output   string
-	ExitCode int
-}
 type codingTool struct {
 	host        *workspaceTools
 	name        string
@@ -90,7 +69,6 @@ func newTools(workspace, outputs string) (*workspaceTools, []local.ExecutableToo
 	definitions := []codingTool{
 		{name: "read_file", description: "Read UTF-8 text with numbered lines. Use offset (1-based) and limit to page. Paths are relative to the workspace.", schema: `{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":500}},"required":["path"],"additionalProperties":false}`},
 		{name: "list_files", description: "List a workspace directory. Start here to discover files before reading.", schema: `{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}`},
-		{name: "ast_search", description: "Search syntax trees with ast-grep. Supply a structural pattern, language (rust, go, etc.) and workspace-relative path.", schema: `{"type":"object","properties":{"pattern":{"type":"string"},"lang":{"type":"string"},"path":{"type":"string"}},"required":["pattern","lang"],"additionalProperties":false}`},
 		{name: "search_text", description: "Search workspace text with ripgrep. Supply a regex pattern and optional path. Results include line numbers and are bounded.", schema: `{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"],"additionalProperties":false}`},
 		{name: "read_output", description: "Page a saved command output by outputId and byte offset. At most 32 KiB per page.", schema: `{"type":"object","properties":{"outputId":{"type":"string"},"offset":{"type":"integer","minimum":0}},"required":["outputId"],"additionalProperties":false}`},
 		{name: "edit_file", description: "Replace exactly one occurrence of old text with new text. Empty old creates a new file. Requires approval. Re-read after a conflict.", schema: `{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"}},"required":["path","old","new"],"additionalProperties":false}`, approval: true},
@@ -155,7 +133,6 @@ func (t *codingTool) Execute(ctx context.Context, req local.ToolExecutionRequest
 		Pattern    string `json:"pattern"`
 		Command    string `json:"command"`
 		Background bool   `json:"background"`
-		Lang       string `json:"lang"`
 		Old        string `json:"old"`
 		New        string `json:"new"`
 		OutputID   string `json:"outputId"`
@@ -203,14 +180,6 @@ func (t *codingTool) Execute(ctx context.Context, req local.ToolExecutionRequest
 		}
 		if err == nil {
 			value, err = t.host.command(ctx, "rg", []string{"--line-number", "--color=never", "--max-count=100", "-e", args.Pattern, "--", path})
-		}
-	case "ast_search":
-		_, err = t.host.root.Stat(path)
-		if err == nil && !filepath.IsLocal(path) {
-			err = errors.New("search path must stay in the workspace")
-		}
-		if err == nil {
-			value, err = t.host.command(ctx, "ast-grep", []string{"run", "--pattern", args.Pattern, "--lang", args.Lang, "--json=stream", "--", path})
 		}
 	case "shell":
 		if args.Background {
@@ -431,174 +400,6 @@ func (h *workspaceTools) command(ctx context.Context, program string, args []str
 	return result, nil
 }
 
-func (h *workspaceTools) startBackground(session, script string) (any, error) {
-	output, err := os.CreateTemp(h.outputs, "shell-*.log")
-	if err != nil {
-		return nil, err
-	}
-	command := exec.Command("/bin/sh", "-c", script)
-	command.Dir = h.path
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	capture := &boundedOutput{file: output}
-	command.Stdout, command.Stderr = capture, capture
-	command.WaitDelay = time.Second
-	if err = command.Start(); err != nil {
-		output.Close()
-		os.Remove(output.Name())
-		return nil, err
-	}
-	id := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(output.Name()), "shell-"), ".log")
-	shell := &backgroundShell{id: id, session: session, command: script, started: time.Now(), output: capture, file: output, process: command.Process, done: make(chan struct{})}
-	h.shellMu.Lock()
-	h.shells[id] = shell
-	h.shellMu.Unlock()
-	go func() {
-		err := command.Wait()
-		code := 0
-		if err != nil {
-			var exit *exec.ExitError
-			if errors.As(err, &exit) {
-				code = exit.ExitCode()
-			} else {
-				code = -1
-			}
-		}
-		h.shellMu.Lock()
-		shell.ended = time.Now()
-		shell.exitCode = &code
-		h.shellMu.Unlock()
-		// Publish the terminal state before delivering the result to the
-		// session so the watcher can repaint the shell row immediately.
-		if h.onChange != nil {
-			h.onChange()
-		}
-		completion := backgroundShellCompletion{
-			ID: id, Session: session, Command: script, Output: h.shellOutput(shell), ExitCode: code,
-		}
-		_ = output.Close()
-		if h.onComplete != nil {
-			h.onComplete(completion)
-		}
-		close(shell.done)
-	}()
-	if h.onChange != nil {
-		h.onChange()
-	}
-	return map[string]any{"shellId": id, "status": "running"}, nil
-}
-
-func (h *workspaceTools) shellOutput(shell *backgroundShell) string {
-	shell.output.mu.Lock()
-	written := shell.output.written
-	shell.output.mu.Unlock()
-	start := max(int64(0), written-outputLimit)
-	raw := make([]byte, min(int64(outputLimit), written-start))
-	n, err := shell.file.ReadAt(raw, start)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return ""
-	}
-	return strings.ToValidUTF8(string(raw[:n]), "�")
-}
-
-// backgroundSnapshot returns managed shells. When a session is supplied, the
-// projection is scoped to that session so a TUI never displays another
-// conversation's processes.
-func (h *workspaceTools) backgroundSnapshot(session ...string) []map[string]any {
-	h.shellMu.Lock()
-	shells := make([]*backgroundShell, 0, len(h.shells))
-	for _, shell := range h.shells {
-		if len(session) > 0 && shell.session != session[0] {
-			continue
-		}
-		shells = append(shells, shell)
-	}
-	h.shellMu.Unlock()
-	sort.Slice(shells, func(i, j int) bool { return shells[i].started.After(shells[j].started) })
-	items := make([]map[string]any, 0, len(shells))
-	for _, shell := range shells {
-		text := h.shellOutput(shell)
-		h.shellMu.Lock()
-		ended, code := shell.ended, shell.exitCode
-		h.shellMu.Unlock()
-		status := "running"
-		finished := int64(0)
-		endTime := time.Now()
-		if !ended.IsZero() {
-			status = "exited"
-			finished = ended.UnixMilli()
-			endTime = ended
-		}
-		items = append(items, map[string]any{"id": shell.id, "command": shell.command, "status": status, "output": text, "startedAt": shell.started.UnixMilli(), "endedAt": finished, "exitCode": code, "elapsedSeconds": int64(endTime.Sub(shell.started).Seconds())})
-	}
-	return items
-}
-
-func (h *workspaceTools) hasRunningBackgroundShell(session ...string) bool {
-	h.shellMu.Lock()
-	defer h.shellMu.Unlock()
-	for _, shell := range h.shells {
-		if len(session) > 0 && shell.session != session[0] {
-			continue
-		}
-		if shell.exitCode == nil {
-			return true
-		}
-	}
-	return false
-}
-
-func (h *workspaceTools) stopBackground() {
-	h.shellMu.Lock()
-	shells := make([]*backgroundShell, 0, len(h.shells))
-	for _, shell := range h.shells {
-		if shell.exitCode == nil {
-			shells = append(shells, shell)
-		}
-	}
-	h.shellMu.Unlock()
-	for _, shell := range shells {
-		_ = syscall.Kill(-shell.process.Pid, syscall.SIGTERM)
-	}
-	for _, shell := range shells {
-		select {
-		case <-shell.done:
-		case <-time.After(2 * time.Second):
-			_ = syscall.Kill(-shell.process.Pid, syscall.SIGKILL)
-			<-shell.done
-		}
-	}
-}
-
-type workspaceTarget struct{ path string }
-
-func (t workspaceTarget) ResolveTarget(_ context.Context, ec loop.EffectContext) (*turn.TargetRef, error) {
-	if ec.Placement != turn.PlacementWorkspace {
-		return nil, nil
-	}
-	return &turn.TargetRef{Kind: "local-workspace", ID: t.path}, nil
-}
-
-// The subprocess continues draining after the disk cap, preserving liveness
-// for commands which emit more than the retained output budget.
-type boundedOutput struct {
-	mu        sync.Mutex
-	file      *os.File
-	written   int64
-	discarded int64
-}
-
-func (b *boundedOutput) Write(raw []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	kept := min(len(raw), int(8*1024*1024-b.written))
-	n, err := b.file.Write(raw[:kept])
-	b.written += int64(n)
-	b.discarded += int64(len(raw) - kept)
-	if err != nil {
-		return n, err
-	}
-	return len(raw), nil
-}
 func (h *workspaceTools) readOutput(id string, offset int) (any, error) {
 	if id != filepath.Base(id) || !strings.HasPrefix(id, "tool-") || !strings.HasSuffix(id, ".log") {
 		return nil, errors.New("invalid outputId")

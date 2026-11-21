@@ -28,15 +28,18 @@ mod inbox;
 mod input;
 mod items;
 mod layout;
+mod resume;
 mod selection;
 mod shells;
 mod status;
+mod sync;
 mod terminal;
 mod view;
 mod warnings;
 
 use editor::Editor;
 pub use layout::{MouseMode, StartupSession, StatusPosition, TuiConfig};
+pub use resume::pick as pick_session;
 use status::StatusContent;
 use warnings::Warnings;
 
@@ -46,7 +49,6 @@ const PROVIDER_WARNING: &str =
 pub enum Start {
     New,
     Session(String),
-    ResumePicker,
     Latest,
 }
 
@@ -64,7 +66,6 @@ struct App {
     models: Vec<Value>,
     models_loading: bool,
     session_id: String,
-    selecting_session: bool,
     sessions: Vec<Value>,
     sessions_loading: bool,
     sessions_error: bool,
@@ -118,9 +119,7 @@ impl App {
         } else {
             "?"
         };
-        let title = if self.selecting_session {
-            "Resume session"
-        } else if !self.title.is_empty() {
+        let title = if !self.title.is_empty() {
             self.title.as_str()
         } else if !self.title_preview.is_empty() {
             self.title_preview.as_str()
@@ -152,11 +151,7 @@ impl App {
         if self.menu_dismissed || !self.approvals.is_empty() {
             return None;
         }
-        let session_query = if self.selecting_session {
-            Some(self.editor.text.as_str())
-        } else {
-            self.editor.text.strip_prefix("/resume ")
-        };
+        let session_query = self.editor.text.strip_prefix("/resume ");
         if let Some(query) = session_query
             && !query.contains('\n')
         {
@@ -316,10 +311,8 @@ pub async fn run(
     config_file: crate::config::ConfigFile,
 ) -> Result<()> {
     let status = rpc.call(RpcMethod::GetStatus, json!({})).await?;
-    let selecting_session = matches!(start, Start::ResumePicker);
     let mut session = match start {
         Start::Session(id) => id,
-        Start::ResumePicker => String::new(),
         Start::Latest => latest_session(&rpc).await?,
         Start::New => rpc.call(RpcMethod::CreateSession, json!({})).await?["sessionId"]
             .as_str()
@@ -329,7 +322,6 @@ pub async fn run(
     let (tx, mut rx) = mpsc::channel(128);
     let mut app = App {
         session_id: session.clone(),
-        selecting_session,
         theme: std::env::var("TWILIGHT_AGENT_THEME")
             .ok()
             .and_then(|name| Theme::parse(&name))
@@ -338,12 +330,9 @@ pub async fn run(
         layout,
         config_file: Some(config_file),
         workspace: display_workspace(status["workspace"].as_str().unwrap_or_default()),
-        settings: if selecting_session {
-            json!({})
-        } else {
-            rpc.call(RpcMethod::GetSessionSettings, json!({"sessionId":session}))
-                .await?
-        },
+        settings: rpc
+            .call(RpcMethod::GetSessionSettings, json!({"sessionId":session}))
+            .await?,
         menu_state: ListState::default().with_selected(Some(0)),
         status: if status["providerConfigured"] == true {
             "Connecting…".into()
@@ -356,20 +345,7 @@ pub async fn run(
     if status["providerConfigured"] != true {
         app.warn("provider", PROVIDER_WARNING);
     }
-    let mut stream = if app.selecting_session {
-        app.sessions_loading = true;
-        action(
-            &rpc,
-            &session,
-            RpcMethod::ListSessions,
-            json!({}),
-            &tx,
-            None,
-        );
-        None
-    } else {
-        Some(watch(rpc.clone(), session.clone(), tx.clone()))
-    };
+    let mut stream = Some(watch(rpc.clone(), session.clone(), tx.clone()));
     app.transcript.tail();
     let mut _input_modes = terminal::InputModes::enter()?;
     let probe = _input_modes.probe_default_background()?;
@@ -432,7 +408,6 @@ pub async fn run(
                                 session =
                                     value["sessionId"].as_str().unwrap_or_default().to_owned();
                                 app.session_id = session.clone();
-                                app.selecting_session = false;
                                 app.sessions_loading = false;
                                 app.transcript = Transcript::default();
                                 app.inbox = inbox::Inbox::default();
@@ -507,11 +482,7 @@ pub async fn run(
                             if let Some(draft) = draft
                                 && app.editor.text.is_empty()
                             {
-                                app.editor.replace(if app.selecting_session {
-                                    draft.strip_prefix("/resume ").unwrap_or(&draft).to_owned()
-                                } else {
-                                    draft
-                                });
+                                app.editor.replace(draft);
                             }
                         }
                     }
@@ -598,16 +569,14 @@ pub async fn run(
             app.menu_state = ListState::default().with_selected(Some(0));
             app.menu_dismissed = false;
         }
-        if !app.selecting_session
-            && app.editor.text.starts_with("/model")
+        if app.editor.text.starts_with("/model")
             && !old_text.starts_with("/model")
             && !app.models_loading
         {
             app.models_loading = true;
             action(&rpc, &session, RpcMethod::ListModels, json!({}), &tx, None);
         }
-        if !app.selecting_session
-            && app.editor.text.starts_with("/resume ")
+        if app.editor.text.starts_with("/resume ")
             && !old_text.starts_with("/resume ")
             && !app.sessions_loading
         {
@@ -647,171 +616,7 @@ async fn latest_session(rpc: &Rpc) -> Result<String> {
         .map(str::to_owned)
 }
 
-fn apply(app: &mut App, value: Value) {
-    if value["type"] == "progress" {
-        let key = value["effect"].as_str().unwrap_or_default().to_owned();
-        let step = value["stepId"].as_str().unwrap_or_default();
-        if value["ownerKind"] != "turn"
-            || step.is_empty()
-            || !app.running
-            || app.seen.contains(&format!("assistant/{step}"))
-        {
-            return;
-        }
-        let stamp = (
-            value["generation"].as_u64().unwrap_or(0),
-            value["sequence"].as_u64().unwrap_or(0),
-        );
-        if app
-            .progress_sequences
-            .get(&key)
-            .is_some_and(|seen| *seen >= stamp)
-        {
-            return;
-        }
-        if app.progress_sequences.len() >= 512 && !app.progress_sequences.contains_key(&key) {
-            app.progress_sequences.clear();
-        }
-        app.progress_sequences.insert(key.clone(), stamp);
-        match value["kind"].as_str().unwrap_or_default() {
-            "model_text_delta" => {
-                app.activity.stream(step, false);
-                app.transcript.stream_delta(
-                    step,
-                    &format!("{key}/{}", stamp.0),
-                    value["payload"].as_str().unwrap_or_default(),
-                );
-            }
-            "reset" => {
-                app.activity.stream(step, true);
-                app.transcript.reset_stream(step);
-            }
-            _ => {}
-        }
-        return;
-    }
-    if value["type"] != "snapshot" {
-        return;
-    }
-    app.warn("connection", "");
-    app.inbox.sync(&value["inbox"]);
-    app.shells.sync(&value["backgroundShells"]);
-    app.update_title(&value);
-    if value["settings"].is_object() {
-        app.settings = value["settings"].clone();
-        if app.settings["model"]
-            .as_str()
-            .unwrap_or_default()
-            .is_empty()
-        {
-            app.warn("provider", PROVIDER_WARNING);
-        } else {
-            app.warn("provider", "");
-        }
-    }
-    for entry in value["entries"].as_array().into_iter().flatten() {
-        let id = entry["id"].as_str().unwrap_or_default();
-        let kind = entry["kind"].as_str().unwrap_or_default();
-        if !app.seen.insert(format!("{kind}/{id}")) {
-            continue;
-        }
-        let role = match kind {
-            "input" => "you",
-            "assistant" => "agent",
-            "tool_result" => "tool",
-            other => other,
-        };
-        let text = entry["text"].as_str().unwrap_or_default();
-        if role == "you" {
-            if app.history.is_empty() {
-                app.title_preview = text
-                    .chars()
-                    .take(48)
-                    .map(|ch| if ch.is_control() { ' ' } else { ch })
-                    .collect();
-            }
-            let at_latest = app.history_index == app.history.len();
-            app.history.push(text.to_owned());
-            if at_latest {
-                app.history_index = app.history.len();
-            }
-        }
-        if kind == "assistant" {
-            app.transcript.commit_stream(id, text);
-        } else if kind == "turn_failed" {
-            app.transcript.turn_failed(text);
-        } else if kind == "turn_completed" {
-            if let Ok(activity) =
-                serde_json::from_value::<crate::activity::TurnActivity>(entry["activity"].clone())
-                && let Some(text) = activity.completion(chrono::Utc::now().timestamp_millis())
-            {
-                app.transcript.turn_completed(&text);
-            }
-        } else if kind == "summary" {
-            let compact_id = entry["compactId"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("summary/{id}"));
-            app.transcript
-                .compact(&compact_id, crate::transcript::CompactStatus::Applied, text);
-        } else if kind == "tool_result" {
-            app.transcript.tool_result(
-                entry["callId"].as_str().unwrap_or(id),
-                entry["status"].as_str().unwrap_or("unknown"),
-                text,
-            );
-        } else if !text.is_empty() {
-            app.transcript.append(role, text);
-        }
-        for call in entry["calls"].as_array().into_iter().flatten() {
-            app.transcript.tool_call(
-                call["CallID"].as_str().unwrap_or_default(),
-                call["Name"].as_str().unwrap_or("tool"),
-                call["Input"].clone(),
-            );
-        }
-    }
-    app.offset = value["nextOffset"].as_u64().unwrap_or(0) as usize;
-    if value["hasMore"] != true {
-        for compact in value["compactions"].as_array().into_iter().flatten() {
-            let id = compact["id"].as_str().unwrap_or_default();
-            if !id.is_empty()
-                && let Some(status) = crate::transcript::CompactStatus::from_wire(
-                    compact["status"].as_str().unwrap_or_default(),
-                )
-            {
-                app.transcript
-                    .compact(id, status, compact["text"].as_str().unwrap_or_default());
-            }
-        }
-    }
-    app.approvals = value["responses"].as_array().cloned().unwrap_or_default();
-    app.approval_pane
-        .sync(app.approvals.first(), &app.transcript);
-    for approval in &app.approvals {
-        app.transcript
-            .tool_approval(approval["callId"].as_str().unwrap_or_default());
-    }
-    app.status = value["status"].as_str().unwrap_or("idle").to_owned();
-    app.running = value["status"] == "running";
-    let settled =
-        matches!(value["status"].as_str(), Some("idle" | "error")) && value["hasMore"] != true;
-    app.activity.sync(&value["activity"], settled);
-    let error = value["error"].as_str().unwrap_or_default();
-    if value["errorInHistory"] == true {
-        app.warn("turn", "");
-    } else {
-        app.warn("turn", error);
-        if !error.trim().is_empty() {
-            app.warnings.open = true;
-        }
-    }
-    if settled {
-        app.transcript.discard_streams();
-        app.transcript.finish_tools();
-    }
-    app.dirty = true;
-}
+use sync::apply;
 
 fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
     let text = app.editor.text.trim().to_owned();

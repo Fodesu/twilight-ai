@@ -141,7 +141,7 @@ func (a *App) configure(dataDir string, options Options) error {
 	if err != nil {
 		return err
 	}
-	p := preset.AgentPreset{Model: modelRef, PromptBuilder: preset.PromptBuilderRef(builderRef), SystemPrompt: "You are a coding agent working in " + host.path + ". Inspect relevant files before editing. Follow AGENTS.md instructions. Use list_files and paginated read_file for discovery, ast_search for structural searches, search_text for text searches, and shell for validation. For commands intended to keep running asynchronously, call shell with background=true. Never emulate background execution with &, nohup, or disown because those child processes are not managed or visible in the TUI. Page truncated command output with read_output. Keep tool output and context focused. Request precise edits. Report changes and validation accurately.", Scheduling: turn.ToolScheduling{MaxParallel: 4}}
+	p := preset.AgentPreset{Model: modelRef, PromptBuilder: preset.PromptBuilderRef(builderRef), SystemPrompt: "You are a coding agent working in " + host.path + ". Inspect relevant files before editing. Follow AGENTS.md instructions. Use list_files and paginated read_file for discovery, search_text for text searches, and shell for validation. For commands intended to keep running asynchronously, call shell with background=true. Never emulate background execution with &, nohup, or disown because those child processes are not managed or visible in the TUI. Page truncated command output with read_output. Keep tool output and context focused. Request precise edits. Report changes and validation accurately.", Scheduling: turn.ToolScheduling{MaxParallel: 4}}
 	for _, tool := range tools {
 		def, e := sdkconv.FreezeToolDefinition(tool.Definition())
 		if e != nil {

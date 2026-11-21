@@ -37,7 +37,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     let content = regions.transcript;
     let mut text_regions = Vec::new();
     app.item_interaction.regions.clear();
-    if app.transcript.is_empty() && content.height > 4 && !app.selecting_session {
+    if app.transcript.is_empty() && content.height > 4 {
         let welcome = Rect::new(
             content.x + 1,
             content.y + content.height / 3,
@@ -225,11 +225,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     let y_scroll = row.saturating_sub(inner.height.saturating_sub(1) as usize);
     let (text, style) = if app.editor.text.is_empty() {
         (
-            if app.selecting_session {
-                "Search sessions by title or ID"
-            } else {
-                "Ask anything, or / for commands"
-            },
+            "Ask anything, or / for commands",
             Style::new().fg(palette.muted),
         )
     } else {

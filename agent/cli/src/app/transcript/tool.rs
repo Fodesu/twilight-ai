@@ -47,7 +47,7 @@ impl Call {
     pub fn exploration(&self) -> bool {
         matches!(
             self.name.as_str(),
-            "read_file" | "list_files" | "search_text" | "ast_search" | "read_output"
+            "read_file" | "list_files" | "search_text" | "read_output"
         )
     }
 
@@ -80,7 +80,7 @@ impl Call {
                 summary
             }
             "list_files" => format!("List {path}"),
-            "ast_search" | "search_text" => {
+            "search_text" => {
                 format!("Search {} in {path}", self.argument("pattern"))
             }
             "read_output" => format!("Read output {}", self.argument("outputId")),
@@ -184,7 +184,7 @@ impl Call {
             }
         } else if !matches!(
             self.name.as_str(),
-            "shell" | "read_file" | "list_files" | "search_text" | "ast_search" | "read_output"
+            "shell" | "read_file" | "list_files" | "search_text" | "read_output"
         ) {
             lines.extend(
                 serde_json::to_string_pretty(&self.input)

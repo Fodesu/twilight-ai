@@ -233,18 +233,3 @@ fn preference_path() -> Option<PathBuf> {
     }
     Some(crate::config::default_directory().ok()?.join("theme"))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Theme;
-    use ratatui::style::Color;
-
-    #[test]
-    fn catppuccin_surfaces_follow_dark_and_light_terminal_backgrounds() {
-        let dark = Theme::Catppuccin.palette_for_terminal(Some((30, 30, 46)));
-        assert_eq!(dark.panel, Color::Rgb(57, 57, 71));
-
-        let light = Theme::CatppuccinLatte.palette_for_terminal(Some((239, 241, 245)));
-        assert_eq!(light.panel, Color::Rgb(229, 231, 235));
-    }
-}

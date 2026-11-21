@@ -56,7 +56,7 @@ enum Command {
     Status,
     New,
     Sessions,
-    /// Resume a saved session, or open the searchable session picker.
+    /// Search saved sessions and resume one.
     Resume {
         #[arg(value_name = "SESSION_ID", value_hint = ValueHint::Other)]
         session_id: Option<String>,
@@ -162,21 +162,50 @@ async fn main() -> Result<()> {
             let sessions = rpc.list_sessions().await?;
             println!("{}", serde_json::to_string_pretty(&sessions)?);
         }
-        Command::Tui | Command::Resume { .. } => {
-            let start = match command {
-                Command::Resume { session_id } => session_id
-                    .or(cli.session)
-                    .map_or(ui::Start::ResumePicker, ui::Start::Session),
-                _ => cli.session.map_or_else(
-                    || match settings.tui.startup_session {
-                        ui::StartupSession::New => ui::Start::New,
-                        ui::StartupSession::ResumeLatest => ui::Start::Latest,
-                    },
-                    ui::Start::Session,
-                ),
-            };
+        Command::Tui => {
+            let start = cli.session.map_or_else(
+                || match settings.tui.startup_session {
+                    ui::StartupSession::New => ui::Start::New,
+                    ui::StartupSession::ResumeLatest => ui::Start::Latest,
+                },
+                ui::Start::Session,
+            );
             let mut terminal = ratatui::init();
             let result = ui::run(&mut terminal, rpc, start, settings.tui, file).await;
+            ratatui::restore();
+            result?;
+        }
+        Command::Resume { session_id } => {
+            let mut terminal = ratatui::init();
+            let result = async {
+                let session = match session_id.or(cli.session) {
+                    Some(session) => Some(session),
+                    None => {
+                        ui::pick_session(
+                            &mut terminal,
+                            &rpc,
+                            std::env::var("TWILIGHT_AGENT_THEME")
+                                .ok()
+                                .and_then(|name| theme::Theme::parse(&name))
+                                .or(settings.tui.theme)
+                                .unwrap_or_else(theme::Theme::load),
+                        )
+                        .await?
+                    }
+                };
+                if let Some(session) = session {
+                    ui::run(
+                        &mut terminal,
+                        rpc,
+                        ui::Start::Session(session),
+                        settings.tui,
+                        file,
+                    )
+                    .await?;
+                }
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
             ratatui::restore();
             result?;
         }

@@ -32,8 +32,8 @@ boundary.
 ## Build and start
 
 Use the Go version required by the repository and Rust 1.89 or newer.
-Install `ast-grep` and `rg` on the daemon's PATH. Building the Rust CLI also
-requires `protoc` on `PATH`.
+Install `rg` on the daemon's PATH. The CLI's `search` command requires
+`ast-grep` on the CLI's PATH. Building the Rust CLI also requires `protoc`.
 The local process and file-lock adapters target macOS and Linux.
 
 ```sh
@@ -209,10 +209,10 @@ messages as they become durable. `--json` emits newline-delimited snapshots and
 provisional token events. Streams reconnect from the last delivered durable
 offset. Ctrl+C cancels the turn.
 
-`resume` opens the searchable session picker. Type a title or ID, use ↑↓ to
-choose, and Enter to restore the conversation and its model settings. Esc exits
-the picker. Passing `SESSION_ID`, `--session`, or `TWILIGHT_AGENT_SESSION`
-resumes that session directly.
+`resume` opens a dedicated session picker. Search by title or ID, use ↑↓ to
+choose, and Enter to open the conversation in the regular TUI. Esc exits the
+picker. Passing `SESSION_ID`, `--session`, or `TWILIGHT_AGENT_SESSION` opens that
+session directly.
 
 Transcript pages carry up to 4 MiB of entries, with a maximum of 1,000 entries
 per unary request and 200 per stream page. Clients continue with `nextOffset`.
@@ -371,7 +371,6 @@ progress travels independently of durable snapshot refreshes.
 | --- | --- |
 | `list_files` | Directory discovery, up to 500 entries |
 | `read_file` | UTF-8 text, numbered lines, 1-based offset, up to 500 lines and 32 KiB |
-| `ast_search` | Structural ast-grep patterns, language, workspace-relative path |
 | `search_text` | Ripgrep regex search with line numbers |
 | `read_output` | Saved command output, byte offsets, 32 KiB pages |
 | `edit_file` | Exact single-occurrence replacement or exclusive creation |
