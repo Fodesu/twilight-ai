@@ -94,6 +94,76 @@ func TestCommandOutputPagingAndCancellation(t *testing.T) {
 	}
 }
 
+func TestBackgroundShellSnapshotStreamsOutputAndElapsedTime(t *testing.T) {
+	host, _, err := newTools(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.root.Close()
+	defer host.stopBackground()
+	started, err := host.startBackground("fixture-session", "printf 'ready\\n'; sleep 3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := started.(map[string]any)["shellId"].(string)
+	if got := host.backgroundSnapshot("another-session"); len(got) != 0 {
+		t.Fatalf("background shell leaked across sessions: %v", got)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		items := host.backgroundSnapshot()
+		if len(items) == 1 && strings.Contains(items[0]["output"].(string), "ready") {
+			if items[0]["id"] != id || items[0]["status"] != "running" || items[0]["elapsedSeconds"].(int64) < 0 {
+				t.Fatalf("background shell snapshot: %v", items[0])
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("background shell output did not reach its snapshot")
+}
+
+func TestBackgroundShellCompletionStartsNextTurn(t *testing.T) {
+	app, err := OpenWithOptions(t.TempDir(), Options{
+		Workspace: t.TempDir(), Model: recoveryModel{}, ModelID: "background-shell-model",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	created, err := app.CreateSession(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := created["sessionId"].(string)
+	app.tools.onComplete = app.completeBackgroundShell
+	if _, err := app.tools.startBackground(sid, "printf 'build finished\\n'; exit 7"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := awaitFeature(t, app, sid, func(snapshot map[string]any) bool {
+		if snapshot["status"] != "idle" {
+			return false
+		}
+		for _, raw := range snapshot["entries"].([]any) {
+			entry := raw.(map[string]any)
+			if entry["kind"] == "assistant" && entry["text"] == "Recovered after process termination" {
+				return true
+			}
+		}
+		return false
+	})
+	foundCompletion := false
+	for _, raw := range snapshot["entries"].([]any) {
+		entry := raw.(map[string]any)
+		if entry["kind"] == "input" && strings.Contains(entry["text"].(string), "Background shell completed.") {
+			foundCompletion = strings.Contains(entry["text"].(string), "Exit code: 7") && strings.Contains(entry["text"].(string), "build finished")
+		}
+	}
+	if !foundCompletion {
+		t.Fatalf("background shell result was not delivered into the new turn: %v", snapshot["entries"])
+	}
+}
+
 func TestConcurrentInputsAreDurable(t *testing.T) {
 	app, err := OpenWithOptions(t.TempDir(), Options{Workspace: t.TempDir(), Model: recoveryModel{}, ModelID: "concurrent-model"})
 	if err != nil {

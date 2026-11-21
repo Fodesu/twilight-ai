@@ -518,6 +518,7 @@ func (e *LocalExecutor) invokeModel(ctx context.Context, invoker ModelInvoker, r
 
 func (e *LocalExecutor) runTool(ctx context.Context, a Assignment, t ToolAssignment, tool ExecutableTool) Outcome {
 	req := ToolExecutionRequest{
+		Session:          a.Session,
 		TurnID:           turn.TurnID(a.OwnerID),
 		StepID:           a.StepID,
 		CallID:           a.CallID,

@@ -13,19 +13,20 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/felinics/twilight/agent/server/connectrpc"
+	"github.com/felinics/twilight/agent/server/inbox"
 	"github.com/felinics/twilight/agent/server/storage"
 	"github.com/felinics/twilight/agentcore/chatlog"
+	"github.com/felinics/twilight/agentcore/compaction"
 	"github.com/felinics/twilight/agentcore/executor"
-	"github.com/felinics/twilight/agentcore/jsonstable"
 	"github.com/felinics/twilight/agentcore/module"
 	"github.com/felinics/twilight/agentcore/preset"
 	coreruntime "github.com/felinics/twilight/agentcore/runtime"
 	"github.com/felinics/twilight/agentcore/session"
 	"github.com/felinics/twilight/agentcore/session/filestore"
+	"github.com/felinics/twilight/agentcore/session/unit"
 	"github.com/felinics/twilight/agentcore/sessionkernel"
 	"github.com/felinics/twilight/agentcore/testutil/local"
 	"github.com/felinics/twilight/agentcore/turn"
-	"github.com/felinics/twilight/agentcore/turn/schema"
 	"github.com/felinics/twilight/agentcore/turn/sessionstore"
 	"github.com/felinics/twilight/sdk"
 	"github.com/google/uuid"
@@ -37,10 +38,12 @@ const (
 )
 
 type transcriptIndex struct {
-	mu       sync.Mutex
-	revision uint64
-	valid    bool
-	ordered  []chatlog.SurfaceEntry
+	mu                     sync.Mutex
+	revision               uint64
+	valid                  bool
+	includePending         bool
+	includeTurnCompletions bool
+	ordered                []chatlog.SurfaceEntry
 }
 
 // App owns the process-local composition of durable Session state and the
@@ -71,6 +74,7 @@ type App struct {
 	models         modelDiscovery
 	providerModel  *sdk.Model
 	defaultModel   string
+	baseModel      turn.ModelRef
 	providerName   string
 	sessionVersion atomic.Uint64
 }
@@ -89,7 +93,7 @@ func OpenWithOptions(dataDir string, options Options) (*App, error) {
 	kernel, err := sessionkernel.New(sessionkernel.Ports{
 		Store: store, Content: content,
 		Artifacts: sessionkernel.Artifacts{Bindings: artifacts, Ledger: artifacts},
-		Modules:   []module.ModuleDescriptor{activityModule},
+		Modules:   []module.ModuleDescriptor{activityModule, inbox.Module},
 	})
 	if err != nil {
 		return nil, err
@@ -157,17 +161,22 @@ func (a *App) SendMessage(ctx context.Context, req map[string]any) (map[string]a
 	if inputID == "" {
 		inputID = uuid.NewString()
 	}
-	content, err := jsonstable.FromValue(map[string]any{"text": message})
-	if err != nil {
+	placement := chatlog.PlacementTurn
+	switch stringField(req, "placement") {
+	case "", "steer", "turn":
+	case "next", "next_turn":
+		placement = chatlog.PlacementNextTurn
+	default:
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("placement must be steer or next"))
+	}
+	request := inbox.Request{ID: inputID, Kind: inbox.Message, Text: message, Placement: placement}
+	if err = a.enqueue(ctx, actor, request); err != nil {
 		return nil, err
 	}
-	placement := chatlog.PlacementNextTurn
-	if stringField(req, "placement") == "steer" {
-		placement = chatlog.PlacementTurn
-	}
-	_, err = a.kernel.Chatlog.SubmitWithPlacement(ctx, actor.writer, turnInputID(inputID), content, placement)
-	if err != nil {
-		return nil, err
+	if a.execution != nil {
+		if err = a.dispatchInbox(ctx, actor); err != nil {
+			return nil, err
+		}
 	}
 	actor.busy = a.execution != nil
 	wake(actor)
@@ -194,15 +203,50 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 		return nil, err
 	}
 	surface := value.(chatlog.Surface)
+	includeTurnCompletions := req["includeTurnCompletions"] == true
+	historyValue, historyHead, err := reader.Load(ctx, sid, turnHistoryProjection.ID, turnHistoryProjection.Version)
+	if err != nil {
+		return nil, err
+	}
+	history := historyValue.(turnHistory)
 	activity, activityHead, err := reader.Load(ctx, sid, activityProjection.ID, activityProjection.Version)
 	if err != nil {
 		return nil, err
 	}
+	maintenanceValue, maintenanceHead, err := reader.Load(ctx, sid, compaction.ProjectionID, compaction.Projection.Version)
+	if err != nil {
+		return nil, err
+	}
+	maintenance := maintenanceValue.(compaction.State)
+	queue, queueHead, err := inbox.Read(ctx, reader, sid)
+	if err != nil {
+		return nil, err
+	}
+	summaryOperations, compactions := compactionActivities(maintenance, surface)
+	if maintenance.Pending != "" {
+		current := activity.(turnActivity)
+		current.Phase = "compacting"
+		activity = current
+	}
 	indexValue, _ := a.indexes.LoadOrStore(sid, &transcriptIndex{})
 	index := indexValue.(*transcriptIndex)
 	index.mu.Lock()
-	if !index.valid || index.revision != uint64(head.Next) {
+	includePending := req["includePending"] != false
+	if !index.valid || index.revision != uint64(head.Next) || index.includePending != includePending || index.includeTurnCompletions != includeTurnCompletions || historyHead.Next != head.Next {
 		ordered := append([]chatlog.SurfaceEntry(nil), surface.EntryOrder...)
+		for id, failure := range history.Failures {
+			if failure.Position.Commit < head.Next {
+				ordered = append(ordered, chatlog.SurfaceEntry{Kind: entryTurnFailed, ID: string(id), Position: failure.Position})
+			}
+		}
+		if includeTurnCompletions {
+			for id, completion := range history.Completed {
+				// New commits can arrive between the two projection reads.
+				if completion.Position.Commit < head.Next {
+					ordered = append(ordered, chatlog.SurfaceEntry{Kind: entryTurnCompleted, ID: string(id), Position: completion.Position})
+				}
+			}
+		}
 		seen := make(map[chatlog.InputID]bool)
 		for i, ref := range ordered {
 			if ref.Kind == chatlog.EntryInput {
@@ -214,15 +258,24 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 			}
 		}
 		surface.Inputs.Range(func(id chatlog.InputID, input chatlog.InputView) bool {
-			if !seen[id] {
+			if includePending && !seen[id] {
 				ordered = append(ordered, chatlog.SurfaceEntry{Kind: chatlog.EntryInput, ID: string(id), Position: input.Position})
 			}
 			return true
 		})
-		sort.Slice(ordered, func(i, j int) bool { return ordered[i].Position.Less(ordered[j].Position) })
+		if includePending {
+			for _, item := range queue.Items() {
+				if item.Kind == inbox.Message && !surface.Inputs.Has(chatlog.InputID(item.ID)) {
+					ordered = append(ordered, chatlog.SurfaceEntry{Kind: chatlog.EntryInput, ID: item.ID, Position: item.Position})
+				}
+			}
+		}
+		sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Position.Less(ordered[j].Position) })
 		index.ordered = ordered
 		index.revision = uint64(head.Next)
-		index.valid = true
+		index.valid = historyHead.Next == head.Next
+		index.includePending = includePending
+		index.includeTurnCompletions = includeTurnCompletions
 	}
 	ordered := index.ordered
 	index.mu.Unlock()
@@ -237,12 +290,21 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 	}
 	end := min(offset+limit, len(ordered))
 	entries := make([]any, 0, end-offset)
-	pageBytes := 0
+	queued := inboxItems(queue, surface)
+	queueJSON, err := json.Marshal(queued)
+	if err != nil {
+		return nil, err
+	}
+	pageBytes := len(queueJSON)
 	materializer := chatlog.NewMaterializer(a.kernel.Content)
 	for i, ref := range ordered[offset:end] {
 		entry := map[string]any{"kind": string(ref.Kind), "id": ref.ID,
 			"commit": uint64(ref.Position.Commit), "index": ref.Position.Index}
 		if ref.Kind == chatlog.EntryInput {
+			if item, ok := queue.Receipts["message/"+ref.ID]; ok {
+				entry["text"] = item.Text
+				entry["status"] = "submitted"
+			}
 			if input, ok := surface.Inputs.Get(chatlog.InputID(ref.ID)); ok {
 				var body map[string]any
 				if err := input.Input.Content.Decode(&body); err == nil {
@@ -252,6 +314,13 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 			}
 		}
 		switch ref.Kind {
+		case entryTurnFailed:
+			if failure, ok := history.Failures[turn.TurnID(ref.ID)]; ok {
+				entry["text"] = failure.Message
+				entry["status"] = "failed"
+			}
+		case entryTurnCompleted:
+			entry["activity"] = history.Completed[turn.TurnID(ref.ID)].Activity
 		case chatlog.EntryAssistant:
 			value, ok := surface.Assistants.Get(chatlog.AssistantID(ref.ID))
 			if !ok {
@@ -281,6 +350,9 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 			if ok {
 				entry["text"] = chatlog.PartsText(value.Parts)
 			}
+			if operation, ok := summaryOperations[chatlog.SummaryID(ref.ID)]; ok {
+				entry["compactId"] = string(operation)
+			}
 		}
 		raw, err := json.Marshal(entry)
 		if err != nil {
@@ -297,7 +369,7 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 		entries = append(entries, entry)
 	}
 	status := "idle"
-	if work.Ready || work.Pending || work.Revision != uint64(head.Next) || activityHead.Next != head.Next {
+	if work.Ready || work.Pending || (a.execution != nil && len(queue.Pending) > 0) || work.Revision != uint64(head.Next) || activityHead.Next != head.Next || maintenanceHead.Next != head.Next || queueHead.Next != head.Next || historyHead.Next != head.Next {
 		status = "running"
 	}
 	if len(work.Responses) > 0 {
@@ -312,7 +384,11 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 		lastError = actor.lastError
 		actor.mu.Unlock()
 	}
-	if status == "idle" {
+	if lastError == "" && status == "idle" {
+		lastError = queue.Error
+	}
+	errorInHistory := false
+	if status == "idle" || lastError != "" {
 		turns, e := sessionstore.ReadSurface(ctx, a.kernel.Projections, sid)
 		if e != nil {
 			return nil, e
@@ -320,7 +396,10 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 		if len(turns.Order) > 0 {
 			last := turns.Turns[turns.Order[len(turns.Order)-1]]
 			if failure, ok := last.Ended().(turn.TurnFailedEnd); ok {
-				lastError = failure.Failure.Message
+				if lastError == "" {
+					lastError = failure.Failure.Message
+				}
+				errorInHistory = lastError == failure.Failure.Message && failure.Failure.Message != ""
 			}
 		}
 	}
@@ -336,7 +415,11 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"sessionId": string(sid), "entries": entries, "nextOffset": end, "hasMore": end < len(ordered), "status": status, "responses": work.Responses, "error": lastError, "revision": work.Revision, "settings": settings, "title": title.Title, "titleRevision": title.Revision, "activity": activity}
+	var backgroundShells []map[string]any
+	if a.tools != nil {
+		backgroundShells = a.tools.backgroundSnapshot(string(sid))
+	}
+	out := map[string]any{"sessionId": string(sid), "entries": entries, "nextOffset": end, "hasMore": end < len(ordered), "status": status, "responses": work.Responses, "error": lastError, "errorInHistory": errorInHistory, "revision": work.Revision, "settings": settings, "title": title.Title, "titleRevision": title.Revision, "activity": activity, "compactions": compactions, "inbox": queued, "backgroundShells": backgroundShells}
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return nil, err
@@ -348,7 +431,7 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 
 func (a *App) Methods() connectrpc.Methods {
 	return connectrpc.Methods{GetStatus: a.GetStatus, ListSessions: a.ListSessions, CreateSession: a.CreateSession,
-		GetTranscript: a.GetTranscript, SendMessage: a.SendMessage, CancelTurn: a.CancelTurn, RespondToTool: a.RespondToTool, WatchSession: a.WatchSession,
+		GetTranscript: a.GetTranscript, SendMessage: a.SendMessage, CompactSession: a.CompactSession, CancelTurn: a.CancelTurn, RespondToTool: a.RespondToTool, WatchSession: a.WatchSession,
 		ListModels: a.ListModels, GetSessionSettings: a.GetSessionSettings, SetSessionSettings: a.SetSessionSettings,
 		SetSessionTitle: a.SetSessionTitle, GenerateSessionTitle: a.GenerateSessionTitle}
 }
@@ -384,16 +467,38 @@ func (a *App) CancelTurn(ctx context.Context, req map[string]any) (map[string]an
 		return nil, err
 	}
 	withdrawn := 0
+	queue, _, err := inbox.Read(ctx, actor.writer.Projections(), actor.writer.SessionID())
+	if err != nil {
+		return nil, err
+	}
+	parts := make([]unit.Part, 0, len(queue.Pending))
+	for _, item := range queue.Items() {
+		parts = append(parts, inbox.Settle(item.Key(), inbox.Cancelled, ""))
+		withdrawn++
+	}
 	for _, input := range surface.SubmittedInputs() {
-		if err = a.kernel.Chatlog.Withdraw(ctx, actor.writer, turn.InputID(input.ID), "cancelled by user"); err != nil {
+		parts = append(parts, chatlog.WithdrawInput(turn.InputID(input.ID), "cancelled by user"))
+		withdrawn++
+	}
+	maintenance, err := compaction.Read(ctx, actor.writer.Projections(), actor.writer.SessionID())
+	if err != nil {
+		return nil, err
+	}
+	if maintenance.Pending != "" {
+		parts = append(parts, compaction.Finish(compaction.FinishedPayload{
+			ID: maintenance.Pending, Status: compaction.Failed,
+			Code: "cancelled", Message: "cancelled by user",
+		}))
+	}
+	if len(parts) > 0 {
+		if err = commitInbox(ctx, actor, parts...); err != nil {
 			return nil, err
 		}
-		withdrawn++
 	}
 	_, stopped, err := actor.runtime.Stop(ctx, "cancelled by user")
 	actor.busy = true
 	wake(actor)
-	return map[string]any{"stopped": stopped, "withdrawn": withdrawn}, err
+	return map[string]any{"stopped": stopped || maintenance.Pending != "", "withdrawn": withdrawn}, err
 }
 func (a *App) RespondToTool(ctx context.Context, req map[string]any) (map[string]any, error) {
 	sid := session.SessionID(stringField(req, "sessionId"))
@@ -403,39 +508,31 @@ func (a *App) RespondToTool(ctx context.Context, req map[string]any) (map[string
 	}
 	actor.mu.Lock()
 	defer actor.mu.Unlock()
-	work, err := coreruntime.Inspect(ctx, actor.writer.Projections(), sid)
+	responseID := stringField(req, "responseId")
+	response, tool, found, err := a.pendingToolResponse(ctx, actor, responseID)
 	if err != nil {
 		return nil, err
 	}
-	for _, response := range work.Responses {
-		if string(response.ID) != stringField(req, "responseId") {
-			continue
-		}
-		approved, ok := req["approved"].(bool)
-		if !ok {
-			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("approved is required"))
-		}
-		decision := turn.ResponseDecisionRejected
-		reason := "rejected by user"
-		if approved {
-			decision = turn.ResponseDecisionApproved
-			reason = ""
-		}
-		digest, e := schema.Canonical().DigestToolResponseDecision(response.Kind, decision, reason)
-		if e != nil {
-			return nil, e
-		}
-		var command turn.AgentCommand = turn.RejectToolCall{StepID: response.StepID, CallID: response.CallID, ResponseID: response.ID, ResponseDigest: digest, Reason: reason}
-		if approved {
-			command = turn.ApproveToolCall{StepID: response.StepID, CallID: response.CallID, ResponseID: response.ID, ResponseDigest: digest}
-		}
-		_, e = a.kernel.Turns.Respond(ctx, actor.writer, response, command)
-		if e != nil {
-			return nil, e
-		}
-		actor.busy = true
-		wake(actor)
-		return map[string]any{"status": "accepted"}, nil
+	if !found {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("approval is no longer pending"))
 	}
-	return nil, connect.NewError(connect.CodeNotFound, errors.New("approval is no longer pending"))
+	approved, ok := req["approved"].(bool)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("approved is required"))
+	}
+	if approved {
+		mode, modeErr := a.permissionModeForTurn(ctx, sid, response.TurnID)
+		if modeErr != nil {
+			return nil, modeErr
+		}
+		if mode.denies(tool) {
+			return nil, approvalDeniedError()
+		}
+	}
+	if err = a.commitToolResponse(ctx, actor, response, approved); err != nil {
+		return nil, err
+	}
+	actor.busy = true
+	wake(actor)
+	return map[string]any{"status": "accepted"}, nil
 }

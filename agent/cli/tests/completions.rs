@@ -1,6 +1,8 @@
 use std::{
+    fs,
     io::{ErrorKind, Write},
     process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const CLI: &str = env!("CARGO_BIN_EXE_twilight");
@@ -26,6 +28,53 @@ fn shell_completions_are_available_before_configuration_and_server_startup() {
         for expected in ["twilight", "resume"].into_iter().chain(options) {
             assert!(script.contains(expected), "{shell} is missing {expected}");
         }
+    }
+}
+
+#[test]
+fn fish_autoloads_completions_for_commands_options_and_executable_paths() {
+    let script = Command::new(CLI)
+        .args(["completions", "fish"])
+        .output()
+        .unwrap();
+    assert!(script.status.success());
+    let directory = std::env::temp_dir().join(format!(
+        "twilight-fish-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("twilight.fish"), script.stdout).unwrap();
+    let result = Command::new("fish")
+        .args([
+            "--no-config",
+            "-c",
+            r#"
+set -p fish_complete_path $argv[1]
+set -gx PATH (path dirname $argv[2]) $PATH
+set -l lines 'twilight res' 'twilight daemon re' 'twilight daemon --bi' 'twilight resume --ses' "$argv[2] daemon re"
+set -l expected resume restart --binary --session restart
+for i in (seq (count $lines))
+    set -l candidates (complete -C "$lines[$i]" | string split -f 1 \t)
+    if not contains -- $expected[$i] $candidates
+        printf 'Missing %s for %s\n' $expected[$i] "$lines[$i]" >&2
+        exit 1
+    end
+end
+"#,
+            "--",
+        ])
+        .arg(&directory)
+        .arg(CLI)
+        .output();
+    fs::remove_dir_all(directory).unwrap();
+    match result {
+        Ok(output) => assert!(output.status.success(), "{output:?}"),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => panic!("could not start fish: {error}"),
     }
 }
 
@@ -79,6 +128,8 @@ done <<'CASES'
 twilight res|resume
 twilight --ses|--session
 twilight config sh|show
+twilight daemon re|restart
+twilight daemon st|status
 twilight run --j|--json
 twilight completions z|zsh
 twilight resume --ses|--session

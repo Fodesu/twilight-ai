@@ -27,6 +27,81 @@ type codingModel struct {
 	block bool
 }
 
+type steerReplayModel struct {
+	mu       sync.Mutex
+	calls    int
+	sequence bool
+}
+
+func (m *steerReplayModel) Generate(_ context.Context, req sdk.Request) (sdk.ModelResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	if m.calls == 1 {
+		return sdk.ModelResult{
+			FinishReason: sdk.FinishReasonToolCalls,
+			ToolCalls: []sdk.ToolCall{{
+				ToolCallID: "steer-tool-call",
+				ToolName:   "edit_file",
+				Input:      sdk.ParseToolArguments(`{"path":"hello.txt","old":"before","new":"after"}`),
+			}},
+		}, nil
+	}
+	toolResult, steer := -1, -1
+	for i, message := range req.Messages {
+		for _, part := range message.Content {
+			switch value := part.(type) {
+			case sdk.ToolResultPart:
+				if value.ToolCallID == "steer-tool-call" {
+					toolResult = i
+				}
+			case sdk.TextPart:
+				if message.Role == sdk.MessageRoleUser && value.Text == "hhh" {
+					steer = i
+				}
+			}
+		}
+	}
+	m.sequence = toolResult >= 0 && steer > toolResult
+	return sdk.ModelResult{Text: "Steer received", FinishReason: sdk.FinishReasonStop}, nil
+}
+
+func TestSteerDuringToolCallKeepsProviderReplayOrder(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "hello.txt"), []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	model := &steerReplayModel{}
+	app, err := OpenWithOptions(t.TempDir(), Options{Workspace: workspace, Model: model, ModelID: "steer-replay-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	server := httptest.NewServer(connectrpc.NewHandler(app.Methods()))
+	defer server.Close()
+	sid := rpcFeature(t, server.URL, "CreateSession", nil)["sessionId"].(string)
+	rpcFeature(t, server.URL, "SendMessage", map[string]any{"sessionId": sid, "text": "edit hello.txt"})
+	snapshot := awaitFeature(t, app, sid, func(s map[string]any) bool { return s["status"] == "approval" })
+	response := snapshot["responses"].([]any)[0].(map[string]any)
+	rpcFeature(t, server.URL, "SendMessage", map[string]any{"sessionId": sid, "text": "hhh", "placement": "steer"})
+	if _, err := app.RespondToTool(context.Background(), map[string]any{
+		"sessionId": sid, "responseId": response["id"], "approved": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	final := awaitFeature(t, app, sid, func(s map[string]any) bool { return s["status"] == "idle" })
+	if final["error"] != "" {
+		t.Fatalf("steer turn failed: %v", final["error"])
+	}
+	if !model.sequence {
+		t.Fatal("provider replay did not place the tool result before the steering input")
+	}
+	entries := final["entries"].([]any)
+	if entries[len(entries)-1].(map[string]any)["text"] != "Steer received" {
+		t.Fatalf("final transcript: %v", entries)
+	}
+}
+
 func (m *codingModel) Generate(ctx context.Context, req sdk.Request) (sdk.ModelResult, error) {
 	m.mu.Lock()
 	m.calls++

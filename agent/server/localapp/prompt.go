@@ -58,6 +58,8 @@ func (b contextBuilder) Build(ctx context.Context, in prompt.Input) (prompt.Prom
 func replay(entries []chatlog.Materialized) ([]model.Message, error) {
 	messages := make([]model.Message, 0, len(entries))
 	calls := make(map[chatlog.CallID]chatlog.Call)
+	pendingCalls := make(map[chatlog.CallID]struct{})
+	var deferred []model.Message
 	for _, entry := range entries {
 		var message model.Message
 		switch entry.Entry.Kind {
@@ -85,8 +87,13 @@ func replay(entries []chatlog.Materialized) ([]model.Message, error) {
 			}
 			for i, call := range entry.Calls {
 				calls[call.CallID] = call
+				pendingCalls[call.CallID] = struct{}{}
 				original := result.ToolCalls[i]
 				message.Content = append(message.Content, model.MessagePart{Type: model.MessagePartTypeToolCall, ToolCallID: call.ProviderCallID, ToolName: call.Name, Input: original.Input, ProviderMetadata: original.ProviderMetadata})
+			}
+			if len(entry.Calls) > 0 {
+				messages = append(messages, message)
+				continue
 			}
 		case chatlog.EntryToolResult:
 			call, ok := calls[entry.Entry.ToolResult.CallID]
@@ -94,11 +101,22 @@ func replay(entries []chatlog.Materialized) ([]model.Message, error) {
 				return nil, fmt.Errorf("tool result %s has no matching assistant call", entry.Entry.ID)
 			}
 			message = model.Message{Role: model.MessageRoleTool, Content: []model.MessagePart{{Type: model.MessagePartTypeToolResult, ToolCallID: call.ProviderCallID, ToolName: call.Name, Result: model.ToolOutput{Text: entry.Text()}, IsError: entry.Entry.ToolResult.Status != chatlog.ToolSuccess}}}
+			messages = append(messages, message)
+			delete(pendingCalls, entry.Entry.ToolResult.CallID)
+			if len(pendingCalls) == 0 {
+				messages = append(messages, deferred...)
+				deferred = nil
+			}
+			continue
 		default:
 			return nil, fmt.Errorf("unsupported conversation entry %s", entry.Entry.Kind)
 		}
 		if len(message.Content) > 0 {
-			messages = append(messages, message)
+			if len(pendingCalls) > 0 {
+				deferred = append(deferred, message)
+			} else {
+				messages = append(messages, message)
+			}
 		}
 	}
 	return messages, nil

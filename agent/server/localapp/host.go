@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/felinics/twilight/agent/server/inbox"
 	"github.com/felinics/twilight/agent/server/storage"
 	"github.com/felinics/twilight/agentcore/driver"
 	"github.com/felinics/twilight/agentcore/executor"
@@ -77,6 +78,11 @@ func (a *App) configure(dataDir string, options Options) error {
 	if err != nil {
 		return err
 	}
+	host.permissionMode = func(ctx context.Context, sid turn.Scope, turnID turn.TurnID) (PermissionMode, error) {
+		return a.permissionModeForTurn(ctx, session.SessionID(sid), turnID)
+	}
+	host.onChange = func() { a.sessionVersion.Add(1) }
+	host.onComplete = a.completeBackgroundShell
 	a.tools = host
 	a.workspace = host.path
 	// One data directory belongs to one workspace. Frozen execution targets
@@ -93,6 +99,7 @@ func (a *App) configure(dataDir string, options Options) error {
 	}
 	sum := sha256.Sum256([]byte(options.ModelID))
 	modelRef := turn.ModelRef("local/model/" + hex.EncodeToString(sum[:]))
+	a.baseModel = modelRef
 	catalog, err := local.NewCatalog(map[turn.ModelRef]local.ModelInvoker{modelRef: bindModel(options.Model)}, tools...)
 	if err != nil {
 		return err
@@ -116,7 +123,7 @@ func (a *App) configure(dataDir string, options Options) error {
 			a.models.nextTry = cached.FetchedAt.Add(modelCatalogTTL)
 		}
 	}
-	a.backend, err = local.NewLocalExecutor(modelCatalog{fallback: catalog, base: modelRef, model: a.providerModel}, catalog, a.progress, true)
+	a.backend, err = local.NewLocalExecutor(modelCatalog{fallback: catalog, base: modelRef, defaultID: options.ModelID, model: a.providerModel}, catalog, a.progress, true)
 	if err != nil {
 		return err
 	}
@@ -134,7 +141,7 @@ func (a *App) configure(dataDir string, options Options) error {
 	if err != nil {
 		return err
 	}
-	p := preset.AgentPreset{Model: modelRef, PromptBuilder: preset.PromptBuilderRef(builderRef), SystemPrompt: "You are a coding agent working in " + host.path + ". Inspect relevant files before editing. Follow AGENTS.md instructions. Use list_files and paginated read_file for discovery, ast_search for structural searches, search_text for text searches, and shell for validation. Page truncated command output with read_output. Keep tool output and context focused. Request precise edits. Report changes and validation accurately.", Scheduling: turn.ToolScheduling{MaxParallel: 4}}
+	p := preset.AgentPreset{Model: modelRef, PromptBuilder: preset.PromptBuilderRef(builderRef), SystemPrompt: "You are a coding agent working in " + host.path + ". Inspect relevant files before editing. Follow AGENTS.md instructions. Use list_files and paginated read_file for discovery, ast_search for structural searches, search_text for text searches, and shell for validation. For commands intended to keep running asynchronously, call shell with background=true. Never emulate background execution with &, nohup, or disown because those child processes are not managed or visible in the TUI. Page truncated command output with read_output. Keep tool output and context focused. Request precise edits. Report changes and validation accurately.", Scheduling: turn.ToolScheduling{MaxParallel: 4}}
 	for _, tool := range tools {
 		def, e := sdkconv.FreezeToolDefinition(tool.Definition())
 		if e != nil {
@@ -147,7 +154,12 @@ func (a *App) configure(dataDir string, options Options) error {
 		p.SystemPrompt += "\nWorkspace instructions\n" + string(raw)
 	}
 	a.preset, err = a.execution.Presets.Register("local", p)
-	return err
+	if err != nil {
+		return err
+	}
+	a.wg.Add(1)
+	go a.watchSettlements()
+	return nil
 }
 
 func (a *App) activate(ctx context.Context, sid session.SessionID) (*activation, error) {
@@ -195,8 +207,22 @@ func (a *App) drive(actor *activation) {
 	defer a.wg.Done()
 	heartbeat := time.NewTicker(10 * time.Second)
 	defer heartbeat.Stop()
-	probe := time.NewTicker(100 * time.Millisecond)
-	defer probe.Stop()
+	retry := time.NewTimer(time.Hour)
+	if !retry.Stop() {
+		<-retry.C
+	}
+	defer retry.Stop()
+	var retryC <-chan time.Time
+	scheduleRetry := func(delay time.Duration) {
+		if !retry.Stop() {
+			select {
+			case <-retry.C:
+			default:
+			}
+		}
+		retry.Reset(delay)
+		retryC = retry.C
+	}
 	defer func() {
 		actor.mu.Lock()
 		defer actor.mu.Unlock()
@@ -220,13 +246,8 @@ func (a *App) drive(actor *activation) {
 			}
 			continue
 		case <-actor.wake:
-		case <-probe.C:
-			actor.mu.Lock()
-			busy := actor.busy
-			actor.mu.Unlock()
-			if !busy {
-				continue
-			}
+		case <-retryC:
+			retryC = nil
 		}
 		actor.mu.Lock()
 		if actor.runtime == nil {
@@ -234,27 +255,160 @@ func (a *App) drive(actor *activation) {
 			continue
 		}
 		// A bounded time slice yields the writer to input, cancellation and approvals.
+		continueSoon := false
 		for steps := 0; steps < 4; steps++ {
+			waiting, err := a.reconcileCancelledCompactions(a.ctx, actor)
+			if err != nil {
+				actor.lastError = err.Error()
+				actor.busy = true
+				scheduleRetry(time.Second)
+				break
+			}
+			if waiting {
+				actor.busy = true
+				break
+			}
+			if err := a.dispatchInbox(a.ctx, actor); err != nil {
+				actor.lastError = err.Error()
+				actor.busy = true
+				scheduleRetry(time.Second)
+				break
+			}
 			result, err := actor.runtime.Step(a.ctx)
 			if err != nil {
 				actor.lastError = err.Error()
 				actor.busy = errors.Is(err, effect.ErrDispatchRetryable)
+				if actor.busy {
+					scheduleRetry(time.Second)
+				}
+				if errors.Is(err, driver.ErrSummaryFailed) {
+					// The compact barrier has a durable failure disposition.
+					// Later inbox requests can now proceed against the retained context.
+					queue, _, readErr := inbox.Read(a.ctx, actor.writer.Projections(), actor.writer.SessionID())
+					actor.busy = readErr == nil && len(queue.Pending) > 0
+					if actor.busy {
+						scheduleRetry(time.Second)
+					}
+				}
 				break
 			}
+			if result.Disposition == driver.Waiting {
+				resolved, resolveErr := a.autoResolveApprovals(a.ctx, actor)
+				if resolveErr != nil {
+					actor.lastError = resolveErr.Error()
+					actor.busy = true
+					scheduleRetry(time.Second)
+					break
+				}
+				if resolved > 0 {
+					actor.lastError = ""
+					actor.busy = true
+					if steps == 3 {
+						continueSoon = true
+					}
+					continue
+				}
+			}
 			actor.lastError = ""
+			if result.Disposition == driver.Finished {
+				queue, _, queueErr := inbox.Read(a.ctx, actor.writer.Projections(), actor.writer.SessionID())
+				if queueErr != nil {
+					actor.lastError = queueErr.Error()
+					actor.busy = true
+					scheduleRetry(time.Second)
+					break
+				}
+				if len(queue.Pending) > 0 {
+					result.Disposition = driver.Continue
+				}
+			}
 			actor.busy = result.Disposition != driver.Finished
 			if result.Disposition == driver.Waiting {
 				work, inspectErr := coreruntime.Inspect(a.ctx, actor.writer.Projections(), actor.writer.SessionID())
 				if inspectErr == nil {
 					actor.busy = work.Ready || work.Pending
+					if work.Ready {
+						scheduleRetry(100 * time.Millisecond)
+					}
+				} else {
+					actor.lastError = inspectErr.Error()
+					actor.busy = true
+					scheduleRetry(time.Second)
 				}
 			}
 			if result.Disposition != driver.Continue {
 				break
 			}
+			if steps == 3 {
+				continueSoon = true
+			}
 		}
 		actor.mu.Unlock()
+		if continueSoon {
+			scheduleRetry(10 * time.Millisecond)
+		}
 	}
+}
+
+// watchSettlements is one subscription for the App's Worker. Settlement
+// notices only wake the owning session; runtime.Step reads and commits the
+// durable outcome before advancing the Turn.
+func (a *App) watchSettlements() {
+	defer a.wg.Done()
+	if a.worker == nil {
+		return
+	}
+	var port effect.SettlementPort = a.worker
+	var epoch string
+	var after uint64
+	for a.ctx.Err() == nil {
+		err := port.Settlements(a.ctx, epoch, after, func(settlement effect.Settlement) bool {
+			if settlement.Key.Session == "" {
+				if epoch == "" || epoch != settlement.Epoch {
+					a.wakeActiveSessions()
+				}
+				epoch, after = settlement.Epoch, settlement.Sequence
+				return true
+			}
+			epoch, after = settlement.Epoch, settlement.Sequence
+			a.wakeSession(settlement.Key.Session)
+			return true
+		})
+		if a.ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, effect.ErrSettlementsEvicted) {
+			epoch, after = "", 0
+			continue
+		}
+		if err != nil {
+			slog.Debug("execution settlement stream ended", "error", err)
+		}
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-a.ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (a *App) wakeSession(sid turn.Scope) {
+	a.mu.Lock()
+	actor := a.active[session.SessionID(sid)]
+	if actor != nil {
+		wake(actor)
+	}
+	a.mu.Unlock()
+}
+
+func (a *App) wakeActiveSessions() {
+	a.mu.Lock()
+	for _, actor := range a.active {
+		wake(actor)
+	}
+	a.mu.Unlock()
 }
 func (a *App) resume() {
 	if a.execution == nil {
@@ -282,7 +436,12 @@ func (a *App) resume() {
 						retry = true
 						continue
 					}
-					if !work.Ready && !work.Pending && len(work.Responses) == 0 {
+					queue, _, queueErr := inbox.Read(a.ctx, a.kernel.Projections, record.ID)
+					if queueErr != nil {
+						retry = true
+						continue
+					}
+					if !work.Ready && !work.Pending && len(work.Responses) == 0 && len(queue.Pending) == 0 {
 						continue
 					}
 					actor, err := a.activate(a.ctx, record.ID)
@@ -294,7 +453,7 @@ func (a *App) resume() {
 						continue
 					}
 					actor.mu.Lock()
-					actor.busy = work.Ready || work.Pending
+					actor.busy = work.Ready || work.Pending || len(queue.Pending) > 0
 					actor.mu.Unlock()
 					wake(actor)
 				}
@@ -358,6 +517,7 @@ func (a *App) close() error {
 		}
 	}
 	if a.tools != nil {
+		a.tools.stopBackground()
 		_ = a.tools.root.Close()
 	}
 	return a.kernel.Close(context.Background())

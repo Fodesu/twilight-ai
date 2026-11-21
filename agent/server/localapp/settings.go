@@ -10,6 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/felinics/twilight/agent/server/storage"
+	"github.com/felinics/twilight/agentcore/preset"
 	coreruntime "github.com/felinics/twilight/agentcore/runtime"
 	"github.com/felinics/twilight/agentcore/session"
 	"github.com/felinics/twilight/agentcore/testutil/local"
@@ -17,12 +18,12 @@ import (
 	"github.com/felinics/twilight/sdk"
 )
 
-// modelCatalog resolves a durable model identity using the configured provider
-// connection. The suffix freezes the actual model and effort for recovery.
+// modelCatalog resolves a durable model identity and frozen session settings.
 type modelCatalog struct {
-	fallback *local.Catalog
-	base     turn.ModelRef
-	model    *sdk.Model
+	fallback  *local.Catalog
+	base      turn.ModelRef
+	defaultID string
+	model     *sdk.Model
 }
 
 func (c modelCatalog) ResolveModel(ref turn.ModelRef) (local.ModelInvoker, error) {
@@ -30,7 +31,7 @@ func (c modelCatalog) ResolveModel(ref turn.ModelRef) (local.ModelInvoker, error
 		return c.fallback.ResolveModel(ref)
 	}
 	suffix, ok := strings.CutPrefix(string(ref), string(c.base)+"/")
-	if !ok || c.model == nil {
+	if !ok {
 		return nil, errors.New("model belongs to an unavailable provider connection")
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(suffix)
@@ -40,6 +41,12 @@ func (c modelCatalog) ResolveModel(ref turn.ModelRef) (local.ModelInvoker, error
 	var selection storage.SessionSettings
 	if err = json.Unmarshal(raw, &selection); err != nil {
 		return nil, err
+	}
+	if c.model == nil {
+		if selection.Model != c.defaultID || selection.Effort != "" {
+			return nil, errors.New("model belongs to an unavailable provider connection")
+		}
+		return c.fallback.ResolveModel(c.base)
 	}
 	model := *c.model
 	model.ID = selection.Model
@@ -77,10 +84,11 @@ func (a *App) GetSessionSettings(ctx context.Context, req map[string]any) (map[s
 	if value.Model == "" {
 		value.Model = a.defaultModel
 	}
+	value.PermissionMode = string(effectivePermissionMode(value))
 	return a.settingsValue(value), nil
 }
 func (a *App) settingsValue(value storage.SessionSettings) map[string]any {
-	return map[string]any{"model": value.Model, "effort": value.Effort, "provider": a.providerName, "configurable": a.providerModel != nil}
+	return map[string]any{"model": value.Model, "effort": value.Effort, "permissionMode": string(effectivePermissionMode(value)), "provider": a.providerName, "configurable": a.providerModel != nil}
 }
 func (a *App) ListModels(ctx context.Context, _ map[string]any) (map[string]any, error) {
 	if a.providerModel == nil {
@@ -89,7 +97,9 @@ func (a *App) ListModels(ctx context.Context, _ map[string]any) (map[string]any,
 	return a.listProviderModels(ctx)
 }
 func (a *App) SetSessionSettings(ctx context.Context, req map[string]any) (map[string]any, error) {
-	if a.providerModel == nil {
+	_, hasModel := req["model"]
+	_, hasEffort := req["effort"]
+	if a.providerModel == nil && (hasModel || hasEffort) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("provider does not support model selection"))
 	}
 	actor, err := a.activate(ctx, session.SessionID(stringField(req, "sessionId")))
@@ -104,6 +114,9 @@ func (a *App) SetSessionSettings(ctx context.Context, req map[string]any) (map[s
 	}
 	if value.Model == "" {
 		value.Model = a.defaultModel
+	}
+	if value.PermissionMode == "" {
+		value.PermissionMode = string(PermissionAsk)
 	}
 	if model, exists := req["model"]; exists {
 		id, ok := model.(string)
@@ -122,6 +135,14 @@ func (a *App) SetSessionSettings(ctx context.Context, req map[string]any) (map[s
 		}
 		value.Effort = level
 	}
+	if mode, exists := req["permissionMode"]; exists {
+		name, ok := mode.(string)
+		parsed, valid := parsePermissionMode(name)
+		if !ok || !valid {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("unknown permission mode"))
+		}
+		value.PermissionMode = string(parsed)
+	}
 	runtime, err := a.runtimeFor(actor, value)
 	if err != nil {
 		return nil, err
@@ -134,21 +155,39 @@ func (a *App) SetSessionSettings(ctx context.Context, req map[string]any) (map[s
 	return a.settingsValue(value), nil
 }
 func (a *App) runtimeFor(actor *activation, value storage.SessionSettings) (*coreruntime.SessionRuntime, error) {
-	ref := a.preset
-	if value.Model != "" && (value.Model != a.defaultModel || value.Effort != "") {
-		p, err := a.execution.Presets.Resolve(a.preset)
-		if err != nil {
-			return nil, err
-		}
-		raw, err := json.Marshal(value)
-		if err != nil {
-			return nil, err
-		}
-		p.Model = turn.ModelRef(string(p.Model) + "/" + base64.RawURLEncoding.EncodeToString(raw))
-		ref, err = a.execution.Presets.Register("local", p)
-		if err != nil {
-			return nil, err
-		}
+	ref, err := a.presetFor(value)
+	if err != nil {
+		return nil, err
 	}
 	return coreruntime.New(coreruntime.Config{Writer: actor.writer, Driver: a.execution.Driver, Turns: a.kernel.Turns, Chatlog: a.kernel.Chatlog, Preset: ref})
+}
+
+func (a *App) presetFor(value storage.SessionSettings) (preset.PresetRef, error) {
+	model := value.Model
+	if model == "" {
+		model = a.defaultModel
+	}
+	mode := effectivePermissionMode(value)
+	if model == a.defaultModel && value.Effort == "" && mode == PermissionAsk {
+		return a.preset, nil
+	}
+	p, err := a.execution.Presets.Resolve(a.preset)
+	if err != nil {
+		return preset.PresetRef{}, err
+	}
+	selection := storage.SessionSettings{
+		Model: model, Effort: value.Effort, PermissionMode: string(mode),
+	}
+	raw, err := json.Marshal(selection)
+	if err != nil {
+		return preset.PresetRef{}, err
+	}
+	p.Model = turn.ModelRef(string(p.Model) + "/" + base64.RawURLEncoding.EncodeToString(raw))
+	p.SystemPrompt += mode.systemInstruction()
+	if mode == PermissionReadOnly {
+		p.Tools = slices.DeleteFunc(p.Tools, func(tool preset.ToolContract) bool {
+			return tool.Ref == "local/edit_file/v1" || tool.Ref == "local/shell/v1"
+		})
+	}
+	return a.execution.Presets.Register("local", p)
 }

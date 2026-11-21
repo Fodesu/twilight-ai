@@ -28,6 +28,7 @@ type Methods struct {
 	CreateSession        func(context.Context, map[string]any) (map[string]any, error)
 	GetTranscript        func(context.Context, map[string]any) (map[string]any, error)
 	SendMessage          func(context.Context, map[string]any) (map[string]any, error)
+	CompactSession       func(context.Context, map[string]any) (map[string]any, error)
 	CancelTurn           func(context.Context, map[string]any) (map[string]any, error)
 	RespondToTool        func(context.Context, map[string]any) (map[string]any, error)
 }
@@ -45,6 +46,7 @@ func NewHandler(methods Methods) http.Handler {
 	register(mux, "CreateSession", methods.CreateSession)
 	register(mux, "GetTranscript", methods.GetTranscript)
 	register(mux, "SendMessage", methods.SendMessage)
+	register(mux, "CompactSession", methods.CompactSession)
 	register(mux, "CancelTurn", methods.CancelTurn)
 	register(mux, "RespondToTool", methods.RespondToTool)
 	if methods.WatchSession != nil {

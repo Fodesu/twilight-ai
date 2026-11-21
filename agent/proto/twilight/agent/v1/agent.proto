@@ -20,6 +20,7 @@ service AgentService {
   rpc CreateSession(google.protobuf.Struct) returns (google.protobuf.Struct);
   rpc GetTranscript(google.protobuf.Struct) returns (google.protobuf.Struct);
   rpc SendMessage(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc CompactSession(google.protobuf.Struct) returns (google.protobuf.Struct);
   rpc WatchSession(google.protobuf.Struct) returns (stream google.protobuf.Struct);
   rpc CancelTurn(google.protobuf.Struct) returns (google.protobuf.Struct);
   rpc RespondToTool(google.protobuf.Struct) returns (google.protobuf.Struct);

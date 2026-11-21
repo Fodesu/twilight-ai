@@ -9,8 +9,9 @@ import (
 // SessionSettings selects the preset for the next turn. Started turns retain
 // their frozen preset, including after a daemon restart.
 type SessionSettings struct {
-	Model  string `json:"model"`
-	Effort string `json:"effort,omitempty"`
+	Model          string `json:"model"`
+	Effort         string `json:"effort,omitempty"`
+	PermissionMode string `json:"permissionMode,omitempty"`
 }
 
 type Settings struct{ Records Records }

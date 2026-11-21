@@ -20,6 +20,7 @@ import (
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	action, args := daemonAction(os.Args[1:])
 	defaultConfig, err := config.DefaultPath()
 	if err != nil {
 		slog.Error("find configuration directory", "error", err)
@@ -30,7 +31,18 @@ func main() {
 	flag.String("data-dir", defaultDataDir(), "local agent data directory")
 	flag.String("workspace", ".", "coding workspace")
 	flag.Int("context-window", 128000, "provider context window in tokens")
-	flag.Parse()
+	flag.CommandLine.Parse(args)
+	if action != daemonForeground {
+		if err := manageDaemon(action, *configPath); err != nil {
+			slog.Error("manage daemon", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if flag.NArg() != 0 {
+		slog.Error("unexpected arguments", "arguments", flag.Args())
+		os.Exit(1)
+	}
 
 	changed := map[string]bool{}
 	overrides := map[string]string{}
@@ -85,7 +97,6 @@ func main() {
 		slog.Error("open local agent", "error", err)
 		os.Exit(1)
 	}
-	defer app.Close()
 	server := &http.Server{
 		Handler:           connectrpc.NewHandler(app.Methods()),
 		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
@@ -94,6 +105,16 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	control, err := openDaemonControl(*configPath, cancel)
+	if err != nil {
+		app.Close()
+		slog.Error("open daemon control", "error", err)
+		os.Exit(1)
+	}
+	defer control.Close()
+	defer app.Close()
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

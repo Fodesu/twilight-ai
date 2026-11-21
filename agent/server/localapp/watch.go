@@ -33,6 +33,7 @@ func (a *App) WatchSession(ctx context.Context, req map[string]any, send func(ma
 	var revision ledger.CommitSeq
 	var previousActorError string
 	var sessionVersion uint64
+	lastShellRefresh := time.Now()
 	actorError := func() string {
 		a.mu.Lock()
 		actor := a.active[sid]
@@ -46,8 +47,9 @@ func (a *App) WatchSession(ctx context.Context, req map[string]any, send func(ma
 	}
 	publish := func() error {
 		sessionVersion = a.sessionVersion.Load()
+		lastShellRefresh = time.Now()
 		previousActorError = actorError()
-		snapshot, err := a.GetTranscript(ctx, map[string]any{"sessionId": string(sid), "offset": float64(offset), "limit": float64(200)})
+		snapshot, err := a.GetTranscript(ctx, map[string]any{"sessionId": string(sid), "offset": float64(offset), "limit": float64(200), "includePending": req["includePending"], "includeTurnCompletions": req["includeTurnCompletions"]})
 		if err != nil {
 			return err
 		}
@@ -152,7 +154,8 @@ func (a *App) WatchSession(ctx context.Context, req map[string]any, send func(ma
 			if err != nil {
 				return err
 			}
-			if page.Head.Next == revision && actorError() == previousActorError && sessionVersion == a.sessionVersion.Load() {
+			shellRefresh := a.tools != nil && a.tools.hasRunningBackgroundShell(string(sid)) && time.Since(lastShellRefresh) >= time.Second
+			if page.Head.Next == revision && actorError() == previousActorError && sessionVersion == a.sessionVersion.Load() && !shellRefresh {
 				continue
 			}
 			if err := publish(); err != nil {

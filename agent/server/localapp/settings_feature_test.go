@@ -77,8 +77,8 @@ func TestModelSelectionOverConnectSurvivesRestart(t *testing.T) {
 		t.Fatal("default turn did not reach the provider")
 	}
 	// A setting changed during execution applies when a new turn starts.
-	selected := rpcFeature(t, server.URL, "SetSessionSettings", map[string]any{"sessionId": sid, "model": "fixture-other", "effort": "high"})
-	if selected["model"] != "fixture-other" || selected["effort"] != "high" {
+	selected := rpcFeature(t, server.URL, "SetSessionSettings", map[string]any{"sessionId": sid, "model": "fixture-other", "effort": "high", "permissionMode": string(PermissionApproveForMe)})
+	if selected["model"] != "fixture-other" || selected["effort"] != "high" || selected["permissionMode"] != string(PermissionApproveForMe) {
 		t.Fatalf("selection: %v", selected)
 	}
 	release <- struct{}{}
@@ -94,7 +94,7 @@ func TestModelSelectionOverConnectSurvivesRestart(t *testing.T) {
 	app = reopened
 	server = httptest.NewServer(connectrpc.NewHandler(app.Methods()))
 	settings := rpcFeature(t, server.URL, "GetSessionSettings", map[string]any{"sessionId": sid})
-	if settings["model"] != "fixture-other" || settings["effort"] != "high" {
+	if settings["model"] != "fixture-other" || settings["effort"] != "high" || settings["permissionMode"] != string(PermissionApproveForMe) {
 		t.Fatalf("settings after restart: %v", settings)
 	}
 	for _, scenario := range []struct {
@@ -126,7 +126,7 @@ func TestModelSelectionOverConnectSurvivesRestart(t *testing.T) {
 	}
 	client := connect.NewClient[structpb.Struct, structpb.Struct](http.DefaultClient,
 		server.URL+"/twilight.agent.v1.AgentService/SetSessionSettings", connect.WithProtoJSON())
-	for _, invalid := range []map[string]any{{"effort": "typo"}, {"model": ""}, {"model": "line\nbreak"}} {
+	for _, invalid := range []map[string]any{{"effort": "typo"}, {"model": ""}, {"model": "line\nbreak"}, {"permissionMode": "unrestricted"}} {
 		invalid["sessionId"] = sid
 		msg, _ := structpb.NewStruct(invalid)
 		_, err := client.CallUnary(context.Background(), connect.NewRequest(msg))

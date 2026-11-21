@@ -36,9 +36,10 @@ type ToolCatalog interface {
 }
 
 type ToolExecutionRequest struct {
-	TurnID turn.TurnID
-	StepID turn.StepID
-	CallID turn.CallID
+	Session turn.Scope
+	TurnID  turn.TurnID
+	StepID  turn.StepID
+	CallID  turn.CallID
 	// Effect is the tool effect the call was started under; it identifies the
 	// Outcome the Executor returns through its message-shaped port.
 	Effect           turn.EffectID

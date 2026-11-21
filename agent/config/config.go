@@ -28,7 +28,32 @@ type Config struct {
 }
 
 type TUIConfig struct {
+	Theme          string         `json:"theme,omitempty"`
 	StatusPosition StatusPosition `json:"status_position"`
+	MouseMode      MouseMode      `json:"mouse_mode"`
+	CopyOnSelect   bool           `json:"copy_on_select"`
+	StartupSession StartupSession `json:"startup_session"`
+}
+
+type StartupSession string
+
+const (
+	StartupSessionNew          StartupSession = "new"
+	StartupSessionResumeLatest StartupSession = "resume_latest"
+)
+
+type MouseMode string
+
+func (m *MouseMode) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if value != "app" && value != "native" {
+		return errors.New("tui.mouse_mode must be app or native")
+	}
+	*m = MouseMode(value)
+	return nil
 }
 
 type StatusPosition string
@@ -46,7 +71,7 @@ func (p *StatusPosition) UnmarshalJSON(data []byte) error {
 }
 
 func Default() Config {
-	return Config{Provider: "openai-responses", RPC: "http://127.0.0.1:7337", Listen: "127.0.0.1:7337", Workspace: ".", ContextWindow: 128000, TUI: TUIConfig{StatusPosition: "bottom"}}
+	return Config{Provider: "openai-responses", RPC: "http://127.0.0.1:7337", Listen: "127.0.0.1:7337", Workspace: ".", ContextWindow: 128000, TUI: TUIConfig{StatusPosition: "bottom", MouseMode: "app", StartupSession: StartupSessionNew}}
 }
 
 func DefaultPath() (string, error) {
@@ -187,6 +212,9 @@ func CanonicalProvider(provider string) (string, error) {
 func (c Config) Validate() error {
 	if c.TUI.StatusPosition != "top" && c.TUI.StatusPosition != "bottom" {
 		return errors.New("tui.status_position must be top or bottom")
+	}
+	if c.TUI.StartupSession != StartupSessionNew && c.TUI.StartupSession != StartupSessionResumeLatest {
+		return errors.New("tui.startup_session must be new or resume_latest")
 	}
 	if _, err := CanonicalProvider(c.Provider); err != nil {
 		return err

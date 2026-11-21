@@ -131,19 +131,29 @@ func TestProviderStreamOverConnect(t *testing.T) {
 	}
 }
 
-type contextModel struct{ summaries atomic.Int32 }
+type contextModel struct {
+	summaries      atomic.Int32
+	summaryRelease chan struct{}
+}
 
-func (m *contextModel) Generate(_ context.Context, req sdk.Request) (sdk.ModelResult, error) {
+func (m *contextModel) Generate(ctx context.Context, req sdk.Request) (sdk.ModelResult, error) {
 	text := strings.Repeat("coding context ", 250)
 	if strings.HasPrefix(req.System, "Summarize") {
-		m.summaries.Add(1)
+		if m.summaries.Add(1) == 1 && m.summaryRelease != nil {
+			select {
+			case <-m.summaryRelease:
+			case <-ctx.Done():
+				return sdk.ModelResult{}, ctx.Err()
+			}
+		}
 		text = "Goal and constraints preserved. Continue the coding task."
 	}
 	return sdk.ModelResult{Text: text, FinishReason: sdk.FinishReasonStop}, nil
 }
 func TestAutomaticContextCompaction(t *testing.T) {
-	model := &contextModel{}
-	app, err := OpenWithOptions(t.TempDir(), Options{Workspace: t.TempDir(), Model: model, ModelID: "context-model", ContextWindow: 32768})
+	model := &contextModel{summaryRelease: make(chan struct{})}
+	dataDir := t.TempDir()
+	app, err := OpenWithOptions(dataDir, Options{Workspace: t.TempDir(), Model: model, ModelID: "context-model", ContextWindow: 32768})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,26 +161,58 @@ func TestAutomaticContextCompaction(t *testing.T) {
 	ctx := context.Background()
 	created, _ := app.CreateSession(ctx, nil)
 	sid := created["sessionId"].(string)
+	pendingID := ""
 	for i := 0; i < 14; i++ {
 		if _, err := app.SendMessage(ctx, map[string]any{"sessionId": sid, "text": strings.Repeat("inspect files ", 150)}); err != nil {
 			t.Fatal(err)
 		}
-		awaitFeature(t, app, sid, func(s map[string]any) bool { return s["status"] == "idle" })
+		awaitFeature(t, app, sid, func(s map[string]any) bool {
+			for _, item := range s["compactions"].([]any) {
+				activity := item.(map[string]any)
+				if activity["status"] == "pending" && pendingID == "" {
+					pendingID = activity["id"].(string)
+					if s["activity"].(map[string]any)["phase"] != "compacting" {
+						t.Fatal("pending compaction did not update the activity phase")
+					}
+					close(model.summaryRelease)
+				}
+			}
+			return s["status"] == "idle"
+		})
 	}
 	if model.summaries.Load() == 0 {
 		t.Fatal("context pressure did not trigger compaction")
 	}
-	snapshot, err := app.GetTranscript(ctx, map[string]any{"sessionId": sid})
+	if pendingID == "" {
+		t.Fatal("pending compaction was missing from the transcript snapshot")
+	}
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	snapshot, err := reopened.GetTranscript(ctx, map[string]any{"sessionId": sid})
 	if err != nil {
 		t.Fatal(err)
 	}
 	summaries := 0
+	completedPending := false
 	for _, entry := range snapshot["entries"].([]any) {
-		if entry.(map[string]any)["kind"] == "summary" {
+		value := entry.(map[string]any)
+		if value["kind"] == "summary" {
 			summaries++
+			if value["compactId"] == pendingID {
+				completedPending = true
+			}
 		}
 	}
 	if summaries == 0 {
 		t.Fatal("summary was missing from durable transcript")
+	}
+	if !completedPending || len(snapshot["compactions"].([]any)) != 0 {
+		t.Fatal("completed compaction lost its identity or remained pending after restart")
 	}
 }
