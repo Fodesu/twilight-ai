@@ -276,7 +276,7 @@ the CLI.
 | `/effort` | Choose model reasoning intensity |
 | `/title` / `/title TEXT` | Generate a session title / rename the session |
 | F2 | Open or close warning details |
-| Ctrl+O | Expand or collapse tool details and retained output |
+| Ctrl+O | Cycle tool details through summary, preview, and full output |
 | Up/Down, PgUp/PgDn, mouse wheel in warning details | Scroll warnings |
 | Esc in warning details | Close the warning panel |
 | `/new` | Create a session |
@@ -351,7 +351,7 @@ restores provider defaults.
 Tool calls and results share a stable call identity and update the same history
 entry. Adjacent reads, listings, and searches form exploration groups. Commands
 show their exit status and a three-line output tail. Edits show added and removed
-text. Ctrl+O expands tool details and retained output. ANSI control sequences in
+text. Ctrl+O progressively reveals tool details and retained output. ANSI control sequences in
 tool output are stripped before rendering. Approval prompts show the action and
 target, with edit details available through Ctrl+O.
 

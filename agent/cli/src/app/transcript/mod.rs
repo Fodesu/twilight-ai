@@ -229,13 +229,14 @@ impl Transcript {
             .saturating_sub(index.checked_sub(1).map(|i| self.ends[i]).unwrap_or(0));
         // An explicit disclosure keeps the reading anchor, including at the live tail.
         self.follow = true;
-        let expanded = if let Some(activity) = &mut self.entries[target].tool {
-            &mut activity.expanded
+        let collapsed = if let Some(activity) = &mut self.entries[target].tool {
+            activity.disclosure = activity.disclosure.next();
+            !activity.disclosure.expanded()
         } else {
-            &mut self.entries[target].compaction.as_mut().unwrap().expanded
+            let expanded = &mut self.entries[target].compaction.as_mut().unwrap().expanded;
+            *expanded = !*expanded;
+            !*expanded
         };
-        *expanded = !*expanded;
-        let collapsed = !*expanded;
         self.rebuild_item(target);
         self.follow = false;
         self.measure(self.width);
@@ -264,7 +265,7 @@ impl Transcript {
             entry.revealable = revealable;
             entry.kind = EntryKind::Tool {
                 failed: activity.failed(),
-                compact: !activity.expanded,
+                compact: !activity.disclosure.expanded(),
             };
             entry.tool = Some(activity);
             entry
@@ -632,7 +633,6 @@ mod features {
                 assert_eq!(capture(&mut transcript), original);
                 transcript.toggle_item(&ItemId::Tool("run".into()));
                 assert_eq!(capture(&mut transcript), original);
-                transcript.toggle_item(&ItemId::Tool("run".into()));
                 transcript.scroll = 40;
                 transcript.follow = false;
                 capture(&mut transcript);

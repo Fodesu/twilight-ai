@@ -209,10 +209,34 @@ impl Call {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Disclosure {
+    #[default]
+    Compact,
+    Preview,
+    Full,
+}
+
+impl Disclosure {
+    pub(super) fn next(self) -> Self {
+        match self {
+            Self::Compact => Self::Preview,
+            Self::Preview => Self::Full,
+            Self::Full => Self::Compact,
+        }
+    }
+
+    pub(super) fn expanded(self) -> bool {
+        self != Self::Compact
+    }
+}
+
+const PREVIEW_LINES: usize = 8;
+
 #[derive(Default)]
 pub(super) struct Activity {
     pub calls: Vec<Call>,
-    pub expanded: bool,
+    pub disclosure: Disclosure,
 }
 
 impl Activity {
@@ -252,28 +276,28 @@ impl Activity {
             let summary = call.summary();
             let mut summary_lines = summary.lines();
             let first = summary_lines.next().unwrap_or_default();
-            let more = if summary_lines.next().is_some() && !self.expanded {
+            let more = if summary_lines.next().is_some() && self.disclosure == Disclosure::Compact {
                 " …"
             } else {
                 ""
             };
             lines.push(format!("{prefix}{first}{more}{}", call.suffix()));
-            if self.expanded {
+            if self.disclosure != Disclosure::Compact {
                 lines.extend(summary.lines().skip(1).map(|line| format!("    {line}")));
             }
             let details = call.details();
             revealable |= !details.is_empty() || summary.lines().count() > 1;
-            // Read/list/search results stay quiet in the compact conversation.
-            // Failures and shell/edit results expose a small, bounded preview.
-            let limit = if self.expanded {
+            let limit = if self.disclosure == Disclosure::Full {
                 details.len()
+            } else if self.disclosure == Disclosure::Preview {
+                details.len().min(PREVIEW_LINES)
             } else if call.exploration() && call.state != State::Failed {
                 0
             } else {
                 3
             };
             let omitted = details.len().saturating_sub(limit);
-            let tail_preview = !self.expanded && call.name == "shell";
+            let tail_preview = self.disclosure == Disclosure::Compact && call.name == "shell";
             if tail_preview && omitted > 0 {
                 lines.push(format!("    … +{omitted} lines"));
             }
@@ -282,11 +306,20 @@ impl Activity {
                 lines.push(format!("    {line}"));
             }
             if omitted > 0 && !tail_preview && limit > 0 {
-                lines.push(format!("    … +{omitted} lines"));
+                let hint = match self.disclosure {
+                    Disclosure::Compact => "Ctrl+O for preview",
+                    Disclosure::Preview => "Ctrl+O for all",
+                    Disclosure::Full => "",
+                };
+                lines.push(format!("    … +{omitted} lines · {hint}"));
             }
-            if !self.expanded && call.exploration() && !details.is_empty() && limit == 0 {
+            if self.disclosure == Disclosure::Compact
+                && call.exploration()
+                && !details.is_empty()
+                && limit == 0
+            {
                 lines.last_mut().unwrap().push_str(&format!(
-                    " · {} {}",
+                    " · {} {} · Ctrl+O for preview",
                     details.len(),
                     if details.len() == 1 { "line" } else { "lines" }
                 ));

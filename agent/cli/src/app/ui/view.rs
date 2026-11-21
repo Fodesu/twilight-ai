@@ -115,7 +115,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
             ("↑ / ↓", "Browse input history or choose a suggestion"),
             ("/", "Search slash commands"),
             ("Esc", "Cancel active work or close a selector"),
-            ("Ctrl+O", "Expand or collapse the selected item"),
+            ("Ctrl+O", "Cycle the selected item details"),
             ("Ctrl+Q", "Quit"),
         ];
         let key_width: usize = 12;
