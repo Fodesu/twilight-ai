@@ -63,6 +63,11 @@ pub const COMMANDS: &[Command] = &[
         arguments: true,
     },
     Command {
+        name: "status",
+        hint: "Show current model, session, location, and context usage",
+        arguments: false,
+    },
+    Command {
         name: "new",
         hint: "Start a conversation",
         arguments: false,

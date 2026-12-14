@@ -171,7 +171,15 @@ async fn main() -> Result<()> {
                 ui::Start::Session,
             );
             let mut terminal = ratatui::init();
-            let result = ui::run(&mut terminal, rpc, start, settings.tui, file).await;
+            let result = ui::run(
+                &mut terminal,
+                rpc,
+                start,
+                settings.tui,
+                settings.context_window,
+                file,
+            )
+            .await;
             ratatui::restore();
             result?;
         }
@@ -199,6 +207,7 @@ async fn main() -> Result<()> {
                         rpc,
                         ui::Start::Session(session),
                         settings.tui,
+                        settings.context_window,
                         file,
                     )
                     .await?;

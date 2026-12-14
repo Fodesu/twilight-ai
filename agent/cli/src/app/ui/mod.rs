@@ -46,6 +46,18 @@ use warnings::Warnings;
 const PROVIDER_WARNING: &str =
     "Configure a model with twilight login --model MODEL_ID, then restart agentd";
 
+fn display_value(value: &Value, fallback: &str) -> String {
+    value
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .unwrap_or(fallback)
+        .to_owned()
+}
+
+fn number(value: u64) -> String {
+    value.to_string()
+}
+
 pub enum Start {
     New,
     Session(String),
@@ -91,6 +103,9 @@ struct App {
     history_index: usize,
     draft: Option<Editor>,
     status: String,
+    context_window: u64,
+    context_tokens: Option<u64>,
+    status_open: bool,
     running: bool,
     activity: activity::Activity,
     approvals: Vec<Value>,
@@ -137,6 +152,54 @@ impl App {
             hint,
             warning_count: self.warnings.len(),
         }
+    }
+    fn status_details(&self) -> Vec<(String, String)> {
+        let title = if !self.title.is_empty() {
+            self.title.as_str()
+        } else if !self.title_preview.is_empty() {
+            self.title_preview.as_str()
+        } else {
+            "New session"
+        };
+        let context = match self.context_tokens {
+            Some(tokens) if self.context_window > 0 => {
+                let percent = tokens.saturating_mul(100) / self.context_window;
+                format!(
+                    "{} / {} tokens ({}%)",
+                    number(tokens),
+                    number(self.context_window),
+                    percent
+                )
+            }
+            Some(tokens) => format!("{} tokens · window unavailable", number(tokens)),
+            None => format!(
+                "Not reported · {} token window",
+                number(self.context_window)
+            ),
+        };
+        vec![
+            ("Name".into(), title.into()),
+            ("Session".into(), self.session_id.clone()),
+            (
+                "Model".into(),
+                display_value(&self.settings["model"], "Not configured"),
+            ),
+            (
+                "Provider".into(),
+                display_value(&self.settings["provider"], "Unknown"),
+            ),
+            ("Location".into(), self.workspace.clone()),
+            ("Last prompt context".into(), context),
+            (
+                "Reasoning".into(),
+                display_value(&self.settings["effort"], "Provider default"),
+            ),
+            (
+                "Permission".into(),
+                display_value(&self.settings["permissionMode"], "Unknown"),
+            ),
+            ("Session state".into(), self.status.clone()),
+        ]
     }
     fn update_title(&mut self, value: &Value) {
         if let Some(title) = value["title"].as_str() {
@@ -308,6 +371,7 @@ pub async fn run(
     rpc: Rpc,
     start: Start,
     layout: TuiConfig,
+    context_window: u64,
     config_file: crate::config::ConfigFile,
 ) -> Result<()> {
     let status = rpc.call(RpcMethod::GetStatus, json!({})).await?;
@@ -322,6 +386,7 @@ pub async fn run(
     let (tx, mut rx) = mpsc::channel(128);
     let mut app = App {
         session_id: session.clone(),
+        context_window,
         theme: std::env::var("TWILIGHT_AGENT_THEME")
             .ok()
             .and_then(|name| Theme::parse(&name))
@@ -428,6 +493,8 @@ pub async fn run(
                                 app.title.clear();
                                 app.title_preview.clear();
                                 app.title_revision = 0;
+                                app.context_tokens = None;
+                                app.status_open = false;
                                 app.title_requested = false;
                                 app.warnings = Warnings::default();
                                 app.notice.clear();
@@ -734,6 +801,17 @@ fn submit(app: &mut App, rpc: &Rpc, session: &str, tx: &mpsc::Sender<Update>) {
             } else {
                 "Saving session title…"
             });
+            return;
+        }
+        "/status" => {
+            if !argument.trim().is_empty() {
+                app.notify("Usage · /status");
+                return;
+            }
+            app.status_open = true;
+            app.editor = Editor::default();
+            app.menu_dismissed = true;
+            app.dirty = true;
             return;
         }
         "/compact" => {

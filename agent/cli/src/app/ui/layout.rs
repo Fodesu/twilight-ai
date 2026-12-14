@@ -77,7 +77,7 @@ impl ScreenLayout {
             }
         };
         let menu_height = menu_items
-            .map(|count| (count.clamp(1, 7) + 2) as u16)
+            .map(|count| (count.clamp(1, 12) + 2) as u16)
             .unwrap_or(0)
             .min(area.height.saturating_sub(8));
         let rows = Layout::vertical([

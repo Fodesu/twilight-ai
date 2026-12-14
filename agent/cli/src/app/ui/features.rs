@@ -18,6 +18,59 @@ fn render(app: &mut App, width: u16, height: u16) -> String {
 }
 
 #[test]
+fn status_command_shows_current_session_and_context_details() {
+    let rpc = Rpc::new("http://127.0.0.1:1".into()).unwrap();
+    let (tx, _rx) = mpsc::channel(8);
+    let mut app = App {
+        settings: json!({
+            "model":"gpt-fixture",
+            "provider":"openai-responses",
+            "effort":"high",
+            "permissionMode":"ask_for_approval"
+        }),
+        workspace: "~/workspace/project".into(),
+        title: "Implement status command".into(),
+        session_id: "session-fixture".into(),
+        status: "idle".into(),
+        context_window: 128000,
+        ..App::default()
+    };
+    let settings = app.settings.clone();
+    apply(
+        &mut app,
+        json!({"type":"snapshot", "status":"idle", "settings":settings,
+            "entries":[{"id":"assistant-1", "kind":"assistant", "text":"Done", "usage":{"inputTokens":32000}}],
+            "nextOffset":1, "hasMore":false}),
+    );
+    assert_eq!(app.context_tokens, Some(32000));
+    app.editor.replace("/status".into());
+    input::handle_key(
+        &mut app,
+        KeyCode::Enter.into(),
+        &rpc,
+        "session-fixture",
+        &tx,
+    );
+    assert!(app.status_open);
+    let screen = render(&mut app, 100, 28);
+    for value in [
+        "Session status",
+        "Implement status command",
+        "session-fixture",
+        "gpt-fixture",
+        "openai-responses",
+        "~/workspace/project",
+        "32000 / 128000 tokens (25%)",
+        "high",
+        "ask_for_approval",
+    ] {
+        assert!(screen.contains(value), "missing {value:?} in {screen}");
+    }
+    input::handle_key(&mut app, KeyCode::Esc.into(), &rpc, "session-fixture", &tx);
+    assert!(!app.status_open);
+}
+
+#[test]
 fn background_shell_selector_shows_output_and_elapsed_time() {
     let rpc = Rpc::new("http://127.0.0.1:1".into()).unwrap();
     let (tx, _rx) = mpsc::channel(8);

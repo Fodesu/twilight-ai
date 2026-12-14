@@ -14,6 +14,14 @@ pub(super) fn handle_key(
     session: &str,
     tx: &mpsc::Sender<Update>,
 ) {
+    if app.status_open {
+        if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?')) {
+            app.status_open = false;
+            app.menu_dismissed = false;
+            app.dirty = true;
+        }
+        return;
+    }
     if app.help_open {
         if key.code == KeyCode::Esc || key.code == KeyCode::Char('?') {
             app.help_open = false;

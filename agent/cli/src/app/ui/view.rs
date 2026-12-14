@@ -11,7 +11,9 @@ use ratatui::{
 pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     let palette = app.visible_palette();
     frame.render_widget(Block::default().style(palette.base()), frame.area());
-    let menu = (!app.help_open).then(|| app.menu()).flatten();
+    let menu = (!app.help_open && !app.status_open)
+        .then(|| app.menu())
+        .flatten();
     let activity = app
         .activity
         .content(!app.approvals.is_empty(), app.status == "reconnecting");
@@ -26,8 +28,9 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
         frame.area(),
         app.layout,
         app.editor.text.split('\n').count(),
-        app.help_open
-            .then_some(7)
+        app.status_open
+            .then_some(12)
+            .or_else(|| app.help_open.then_some(7))
             .or_else(|| menu.as_ref().map(|(_, items)| items.len())),
         approval_height,
         activity.is_some(),
@@ -90,7 +93,38 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     }
     app.inbox.draw(frame, regions.inbox, palette);
     app.shells.draw(frame, regions.shells, palette);
-    if app.help_open && regions.menu.height > 0 {
+    if app.status_open && regions.menu.height > 0 {
+        frame.render_widget(
+            Block::default().style(Style::new().bg(palette.panel)),
+            regions.menu,
+        );
+        let areas = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .split(regions.menu);
+        frame.render_widget(
+            Paragraph::new("Session status").style(Style::new().fg(palette.accent).bold()),
+            areas[0],
+        );
+        let details = app
+            .status_details()
+            .into_iter()
+            .map(|(label, value)| {
+                ListItem::new(Line::from(vec![
+                    label.fg(palette.accent),
+                    "  ".into(),
+                    value.fg(palette.text),
+                ]))
+            })
+            .collect::<Vec<_>>();
+        frame.render_widget(List::new(details), areas[1]);
+        frame.render_widget(
+            Paragraph::new("Esc close").style(Style::new().fg(palette.muted)),
+            areas[2],
+        );
+    } else if app.help_open && regions.menu.height > 0 {
         frame.render_widget(
             Block::default().style(Style::new().bg(palette.panel)),
             regions.menu,

@@ -113,6 +113,11 @@ pub(super) fn apply(app: &mut App, value: Value) {
 
 fn apply_entry(app: &mut App, entry: &Value, kind: &str, id: &str) {
     let text = entry["text"].as_str().unwrap_or_default();
+    if kind == "assistant"
+        && let Some(tokens) = entry["usage"]["inputTokens"].as_u64()
+    {
+        app.context_tokens = Some(tokens);
+    }
     let role = match kind {
         "input" => "you",
         "assistant" => "agent",
@@ -162,9 +167,18 @@ fn apply_entry(app: &mut App, entry: &Value, kind: &str, id: &str) {
     }
     for call in entry["calls"].as_array().into_iter().flatten() {
         app.transcript.tool_call(
-            call["CallID"].as_str().unwrap_or_default(),
-            call["Name"].as_str().unwrap_or("tool"),
-            call["Input"].clone(),
+            call["callId"]
+                .as_str()
+                .or_else(|| call["CallID"].as_str())
+                .unwrap_or_default(),
+            call["name"]
+                .as_str()
+                .or_else(|| call["Name"].as_str())
+                .unwrap_or("tool"),
+            call.get("input")
+                .or_else(|| call.get("Input"))
+                .cloned()
+                .unwrap_or(serde_json::Value::Null),
         );
     }
 }
