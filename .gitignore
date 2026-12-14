@@ -36,5 +36,10 @@ go.work.sum
 # Python
 __pycache__/
 
+# TLA+ model checking
+formal/**/states/
+*_TTrace_*.tla
+*_TTrace_*.bin
+
 tmp/
 agent/cli/target/
