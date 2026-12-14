@@ -91,6 +91,15 @@ type CollectReport struct {
 	Dropped map[SegmentID][]ledger.CommitID
 }
 
+// ReclaimEvent is the durable handoff from session storage reclamation to
+// artifact-claim release. Commit IDs remain queued until their log entries are
+// gone and the consumer acknowledges the event.
+type ReclaimEvent struct {
+	ID      string            `json:"id"`
+	Segment SegmentID         `json:"segment"`
+	Commits []ledger.CommitID `json:"commits"`
+}
+
 // Store is the kernel port. A Session is a root into the
 // lineage tree: it names the segment it appends to, and reads the stitched
 // history of its path. Store is one Session's face;
@@ -141,6 +150,12 @@ type Maintenance interface {
 	// segments no path names. It is idempotent and safe while Sessions are
 	// open. An open tip stays open, so the commits under it stay.
 	Collect(context.Context) (CollectReport, error)
+	// PendingReclaims returns durable reclamation events in stable order.
+	PendingReclaims(context.Context) ([]ReclaimEvent, error)
+	// CommitExists reports whether a segment still stores the named commit.
+	CommitExists(context.Context, SegmentID, ledger.CommitID) (bool, error)
+	// AcknowledgeReclaim removes a fully processed event. It is idempotent.
+	AcknowledgeReclaim(context.Context, string) error
 }
 
 // Stores is every face of a Session store at once: what an adapter's

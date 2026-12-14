@@ -13,10 +13,9 @@ import (
 // and names the last span's segment as its tip. Segments stay append-only
 // logs and keep one parent edge, recorded when the segment is created.
 // Fork copies the parent's path, closes the span that contains the fork
-// seq, and appends a new open segment. The stored path is the reference
-// relation: Delete drops that root's spans and reclaims from the greatest
-// span that remains; Collect truncates and removes from those same spans.
-// Every adapter gets these semantics from here and implements none of them.
+// seq, and appends a new open segment. Parent edges are canonical. Stored
+// paths are checked, disposable read caches. Adapters index edge-derived live
+// spans for retention and update that index with root creation and deletion.
 type Ledger struct {
 	st        Storage
 	segmentID func() (SegmentID, error)
@@ -179,7 +178,16 @@ func (l *Ledger) Record(ctx context.Context, sid SessionID) (SessionRecord, erro
 	if err := ctx.Err(); err != nil {
 		return SessionRecord{}, err
 	}
-	return l.st.Record(ctx, sid)
+	root, err := l.st.Record(ctx, sid)
+	if err != nil {
+		return SessionRecord{}, err
+	}
+	path, err := l.sessionPath(ctx, root)
+	if err != nil {
+		return SessionRecord{}, err
+	}
+	root.Path = path
+	return root, nil
 }
 
 // LeaseOf is Store.LeaseOf: the adapter's reading of the root's
@@ -365,25 +373,12 @@ func (l *Ledger) Collect(ctx context.Context) (CollectReport, error) {
 		}
 		nodes[id] = seg
 	}
-	// A root stored before paths has no spans. Its edge walk is still a
-	// reference, merged with whatever spans name the same segment.
-	legacy, err := l.legacyBounds(ctx)
-	if err != nil {
-		return CollectReport{}, err
-	}
 	report := CollectReport{Truncated: map[SegmentID]ledger.CommitSeq{}, Dropped: map[SegmentID][]ledger.CommitID{}}
 	reached := make(map[SegmentID]Bound, len(nodes))
 	for id := range nodes {
 		bound, ok, err := l.st.SpanBound(ctx, id)
 		if err != nil {
 			return report, err
-		}
-		if leg, has := legacy[id]; has {
-			if ok {
-				bound = mergeBound(bound, leg)
-			} else {
-				bound, ok = leg, true
-			}
 		}
 		if !ok {
 			continue
@@ -405,33 +400,6 @@ func (l *Ledger) Collect(ctx context.Context) (CollectReport, error) {
 		report.Removed = append(report.Removed, id)
 	}
 	return report, nil
-}
-
-// legacyBounds is the retention of roots whose path was never stored.
-// Roots that have spans are already visible through SpanBound.
-func (l *Ledger) legacyBounds(ctx context.Context) (map[SegmentID]Bound, error) {
-	roots, err := l.st.ListRecords(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[SegmentID]Bound{}
-	for i := range roots {
-		if len(roots[i].Path) > 0 {
-			continue
-		}
-		path, err := l.sessionPath(ctx, roots[i])
-		if err != nil {
-			return nil, err
-		}
-		for _, span := range path {
-			if cur, ok := out[span.Segment]; ok {
-				out[span.Segment] = mergeBound(cur, span.End)
-			} else {
-				out[span.Segment] = span.End
-			}
-		}
-	}
-	return out, nil
 }
 
 // reclaim applies the greatest span that still names id. No span removes
@@ -477,15 +445,36 @@ func (l *Ledger) clip(ctx context.Context, id SegmentID, cov Bound, report *Coll
 // removalOrder lists the segments no live path covers so that every segment
 // comes before its parent: a child's edge keeps its parent from being removed.
 func removalOrder(nodes map[SegmentID]Segment, need map[SegmentID]Bound) []SegmentID {
+	depths := make(map[SegmentID]int, len(nodes))
 	depth := func(id SegmentID) int {
-		d := 0
-		for seg, ok := nodes[id]; ok && seg.Header.Parent != nil; seg, ok = nodes[seg.Header.Parent.Segment] {
-			d++
-			if d > len(nodes) {
-				break // a cycle cannot exist; guard the walk anyway
-			}
+		if d, ok := depths[id]; ok {
+			return d
 		}
-		return d
+		var chain []SegmentID
+		current := id
+		base := -1
+		for len(chain) <= len(nodes) {
+			if d, ok := depths[current]; ok {
+				base = d
+				break
+			}
+			seg, ok := nodes[current]
+			if !ok {
+				break
+			}
+			if seg.Header.Parent == nil {
+				depths[current] = 0
+				base = 0
+				break
+			}
+			chain = append(chain, current)
+			current = seg.Header.Parent.Segment
+		}
+		for i := len(chain) - 1; i >= 0; i-- {
+			base++
+			depths[chain[i]] = base
+		}
+		return depths[id]
 	}
 	var out []SegmentID
 	for id := range nodes {

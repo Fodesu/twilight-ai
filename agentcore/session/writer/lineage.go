@@ -18,14 +18,20 @@ func Delete(ctx context.Context, store session.Maintenance, admission Admission,
 	if store == nil {
 		return errors.New("writer: nil store")
 	}
+	if err := releasePending(ctx, store, admission.Ledger); err != nil {
+		return err
+	}
 	report, err := store.Delete(ctx, sid)
 	if err != nil {
 		if session.IsCode(err, session.ErrNotFound) {
-			return nil
+			return releasePending(ctx, store, admission.Ledger)
 		}
 		return err
 	}
-	return releaseReport(ctx, admission, report)
+	if err := releaseReport(ctx, admission, report); err != nil {
+		return err
+	}
+	return releasePending(ctx, store, admission.Ledger)
 }
 
 // Collect reclaims the commit segments and suffixes no live Session reaches
@@ -33,13 +39,15 @@ func Delete(ctx context.Context, store session.Maintenance, admission Admission,
 //	and then releases the commit claims of what it reclaimed
 //
 // every claim owned by a removed segment, and the claims of the
-// commits a truncation dropped. Storage goes first and claims second, so a
-// failure between the two leaks a claim rather than freeing content a
-// commit still names; a repeated Collect cannot see the removed segment
-// again, so the leak is repaired by releasing that segment's scope by hand.
+// commits a truncation dropped. Storage writes a durable reclaim event before
+// destructive changes. If claim release fails, the next Delete or Collect
+// retries the event after verifying the commits are absent.
 func Collect(ctx context.Context, store session.Maintenance, admission Admission) (session.CollectReport, error) {
 	if store == nil {
 		return session.CollectReport{}, errors.New("writer: nil store")
+	}
+	if err := releasePending(ctx, store, admission.Ledger); err != nil {
+		return session.CollectReport{}, err
 	}
 	report, err := store.Collect(ctx)
 	if err != nil {
@@ -48,12 +56,50 @@ func Collect(ctx context.Context, store session.Maintenance, admission Admission
 	if err := releaseReport(ctx, admission, report); err != nil {
 		return report, err
 	}
+	if err := releasePending(ctx, store, admission.Ledger); err != nil {
+		return report, err
+	}
 	return report, nil
 }
 
-// releaseReport releases the claims of the segments and commits report
-// names. A nil ledger releases nothing. Storage has already been reclaimed;
-// a failure here leaks a claim rather than freeing content a commit still names.
+// releasePending retries durable storage-to-artifact handoffs. It releases a
+// claim only after the corresponding commit is absent from the segment, then
+// acknowledges the event after every release succeeds.
+func releasePending(ctx context.Context, store session.Maintenance, ledger artifact.RetentionLedger) error {
+	if ledger == nil {
+		return nil
+	}
+	events, err := store.PendingReclaims(ctx)
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		allAbsent := true
+		for _, commitID := range event.Commits {
+			exists, err := store.CommitExists(ctx, event.Segment, commitID)
+			if err != nil {
+				return err
+			}
+			if exists {
+				allAbsent = false
+				continue
+			}
+			if err := releaseOwned(ctx, ledger, string(event.Segment), []string{string(commitID)}); err != nil {
+				return err
+			}
+		}
+		if allAbsent {
+			if err := store.AcknowledgeReclaim(ctx, event.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// releaseReport releases the claims of the segments and commits report names.
+// A nil ledger releases nothing. The storage outbox makes a failed release
+// retryable after this report has gone away.
 func releaseReport(ctx context.Context, admission Admission, report session.CollectReport) error {
 	if admission.Ledger == nil {
 		return nil

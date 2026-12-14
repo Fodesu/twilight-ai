@@ -6,10 +6,10 @@ import (
 )
 
 // SessionRecord is a root: a Session's identity, the segment it appends to
-// (its tip), the path of spans it reads, and the Session's own metadata.
-// Tip is the last span's segment. An empty Path is a root written before
-// paths were stored; readers assemble one by walking parent edges. Deleting
-// the record tombstones the Session. Two roots never share a tip
+// (its tip), a cached path of spans and the Session's own metadata. Tip is
+// the last span's segment. Readers reconstruct the path from parent edges
+// and use this value as a cache only. Deleting the record tombstones the
+// Session. Two roots never share a tip
 // a fork gets a new child segment, so writers of different
 // Sessions never append to one node.
 type SessionRecord struct {

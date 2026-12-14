@@ -11,6 +11,7 @@ import (
 	"context"
 	"github.com/felinics/twilight/agentcore/ledger"
 	"github.com/felinics/twilight/agentcore/module"
+	"log/slog"
 )
 
 type SessionID string
@@ -18,8 +19,8 @@ type SessionID string
 // Session is one live root and its loaded path. Reads and fork-point
 // resolution go through it. Appending is a Handle, which keeps the lease and
 // the tip head on top of a Session. The value is tied to the Storage it was
-// loaded from. A stored path is loaded by reading each span's segment; a root
-// written before paths existed is assembled by walking parent edges.
+// loaded from. Its path is materialized from segment parent edges; the stored
+// path is a disposable cache.
 type Session struct {
 	root SessionRecord
 	path *LoadedPath
@@ -54,25 +55,19 @@ func (l *Ledger) Load(ctx context.Context, sid SessionID) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	root.Path = pathFromLoaded(path)
 	return &Session{root: root, path: path, st: l.st}, nil
 }
 
 // materialize turns the root's stored path into a loaded path. An empty path
 // is a root written before paths were stored; its spans come from parent edges.
 func (l *Ledger) materialize(ctx context.Context, root SessionRecord) (*LoadedPath, error) {
-	if len(root.Path) == 0 {
-		return loadPathFromEdges(ctx, l.st, root.Tip)
+	a, err := loadPathFromEdges(ctx, l.st, root.Tip)
+	if err != nil {
+		return nil, err
 	}
-	if err := root.Path.Validate(root.Tip); err != nil {
-		return nil, newError(ErrCorrupt, "load", root.ID, err.Error())
-	}
-	a := &LoadedPath{Segments: make([]LoadedSpan, len(root.Path))}
-	for i, span := range root.Path {
-		seg, err := l.st.Segment(ctx, span.Segment)
-		if err != nil {
-			return nil, err
-		}
-		a.Segments[i] = LoadedSpan{Segment: seg, From: span.From, End: span.End}
+	if len(root.Path) > 0 && !samePath(root.Path, pathFromLoaded(a)) {
+		slog.Warn("session path cache disagrees with parent edges; using reconstructed path", "session", root.ID, "tip", root.Tip)
 	}
 	return a, nil
 }
@@ -80,17 +75,27 @@ func (l *Ledger) materialize(ctx context.Context, root SessionRecord) (*LoadedPa
 // sessionPath is the root's stored path, or the path assembled from parent
 // edges when the root has none.
 func (l *Ledger) sessionPath(ctx context.Context, root SessionRecord) (Path, error) {
-	if len(root.Path) == 0 {
-		anc, err := loadPathFromEdges(ctx, l.st, root.Tip)
-		if err != nil {
-			return nil, err
+	anc, err := loadPathFromEdges(ctx, l.st, root.Tip)
+	if err != nil {
+		return nil, err
+	}
+	path := pathFromLoaded(anc)
+	if len(root.Path) > 0 && !samePath(root.Path, path) {
+		slog.Warn("session path cache disagrees with parent edges; using reconstructed path", "session", root.ID, "tip", root.Tip)
+	}
+	return path, nil
+}
+
+func samePath(a, b Path) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
 		}
-		return pathFromLoaded(anc), nil
 	}
-	if err := root.Path.Validate(root.Tip); err != nil {
-		return nil, newError(ErrCorrupt, "load", root.ID, err.Error())
-	}
-	return root.Path, nil
+	return true
 }
 
 // tipSegment reads the tip's creation record without walking its parents.

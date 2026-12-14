@@ -2,13 +2,29 @@ package writer
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/felinics/twilight/agentcore/artifact"
 	"github.com/felinics/twilight/agentcore/artifact/artifacttest"
 	"github.com/felinics/twilight/agentcore/session"
+	"github.com/felinics/twilight/agentcore/session/filestore"
 )
+
+type failOnceReleaseLedger struct {
+	artifact.RetentionLedger
+	failed bool
+}
+
+func (l *failOnceReleaseLedger) ReleaseActive(ctx context.Context, id artifact.ClaimID) error {
+	if !l.failed {
+		l.failed = true
+		return errors.New("injected claim release failure")
+	}
+	return l.RetentionLedger.ReleaseActive(ctx, id)
+}
 
 func claimFixture(t *testing.T) (*fixture, artifact.BindingSet, CommitFn) {
 	t.Helper()
@@ -72,6 +88,42 @@ func TestWriterRetriesReleasedClaims(t *testing.T) {
 	active, err := artifact.ActiveClaims(ctx, f.ledger, artifact.ClaimOwnerScope{Kind: ClaimOwnerKind, Authority: string(tipSegment(t, f.store, "s"))})
 	if err != nil || len(active) != 1 || active[0].ID != id {
 		t.Fatalf("retention roots = %+v, %v", active, err)
+	}
+}
+
+func TestDeleteRetriesClaimReleaseFromDurableReclaimEvent(t *testing.T) {
+	ctx := context.Background()
+	f, set, group := claimFixture(t)
+	w := f.open(t, false)
+	segment := tipSegment(t, f.store, "s")
+	if _, err := w.Commit(ctx, group); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	oldStore := f.store.(*filestore.Store)
+	storeRoot := filepath.Dir(filepath.Dir(filepath.Dir(oldStore.LogPath("s"))))
+	ledger := &failOnceReleaseLedger{RetentionLedger: f.ledger}
+	admission := Admission{Ledger: ledger}
+	if err := Delete(ctx, f.store, admission, "s"); err == nil {
+		t.Fatal("first delete succeeded despite injected claim-release failure")
+	}
+	if _, err := f.store.Header(ctx, "s"); !session.IsCode(err, session.ErrNotFound) {
+		t.Fatalf("session after first delete = %v, want deleted", err)
+	}
+	reopened, err := filestore.New(storeRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.store = reopened
+	if err := Delete(ctx, f.store, admission, "s"); err != nil {
+		t.Fatalf("retry delete after store reopen = %v", err)
+	}
+	id := DeriveClaimID(segment, "c1", set.RefSetDigest)
+	claim, ok, err := f.ledger.LookupClaim(ctx, id)
+	if err != nil || !ok || claim.State != artifact.ClaimReleased {
+		t.Fatalf("claim after retry = %+v, %v, %v", claim, ok, err)
 	}
 }
 

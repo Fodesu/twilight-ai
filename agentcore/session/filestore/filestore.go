@@ -5,8 +5,9 @@
 // the byte range of each commit's line, verified.json, the head through
 // which the segment was last verified.
 // Session roots live under sessions/<sid>.json with their writer ownership
-// and stored path. That path is the reference relation: SpanBound reads
-// live roots. The log is plain JSONL so a stream can be inspected and
+// and a cached path. Parent edges are the lineage authority. An in-memory
+// reference index is rebuilt from those edges on open and updated with root
+// creation and deletion. The log is plain JSONL so a stream can be inspected and
 // diffed with standard tools. Fork, inherited prefixes and retention are
 // the Ledger's; this package stores nodes and roots.
 // Ownership is arbitrated through the root file, so two Store instances over
@@ -18,7 +19,10 @@ package filestore
 
 import (
 	"bytes"
+	"container/heap"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +39,7 @@ import (
 const (
 	segmentsDir = "segments"
 	sessionsDir = "sessions"
+	reclaimFile = "reclaim-outbox.json"
 	headerFile  = "header.json"
 	logFile     = "log.jsonl"
 )
@@ -53,9 +58,42 @@ type Store struct {
 	// mtime: any change by another instance (append, takeover, truncation)
 	// invalidates it and the next use reloads it.
 	index map[session.SegmentID]*segIndex
+	// refs is the in-process index of live roots' edge-derived path spans.
+	// It is rebuilt from roots and segment headers on open, then changed under
+	// mu with root creation and deletion. Root files and parent edges remain
+	// the durable authorities.
+	refs       map[session.SegmentID]map[session.SessionID]session.Bound
+	refPaths   map[session.SessionID]session.Path
+	boundHeaps map[session.SegmentID]*boundHeap
+	children   map[session.SegmentID]map[session.SegmentID]struct{}
+	parents    map[session.SegmentID]session.SegmentID
 	// sync persists an appended commit; tests inject a failing one to exercise
 	// the unknown-outcome path of. nil means (*os.File).Sync.
 	sync func(*os.File) error
+}
+
+type boundRef struct {
+	session session.SessionID
+	bound   session.Bound
+}
+
+type boundHeap []boundRef
+
+func (h boundHeap) Len() int { return len(h) }
+func (h boundHeap) Less(i, j int) bool {
+	if h[i].bound.Open != h[j].bound.Open {
+		return h[i].bound.Open
+	}
+	return h[i].bound.Through > h[j].bound.Through
+}
+func (h boundHeap) Swap(i, j int)   { h[i], h[j] = h[j], h[i] }
+func (h *boundHeap) Push(value any) { *h = append(*h, value.(boundRef)) }
+func (h *boundHeap) Pop() any {
+	old := *h
+	last := len(old) - 1
+	value := old[last]
+	*h = old[:last]
+	return value
 }
 
 // New opens the store root, creating it if needed. opts configure the
@@ -75,8 +113,11 @@ func NewWithClock(root string, now func() time.Time, opts ...session.LedgerOptio
 	if now == nil {
 		now = time.Now
 	}
-	s := &Store{root: root, now: now, index: make(map[session.SegmentID]*segIndex)}
+	s := &Store{root: root, now: now, index: make(map[session.SegmentID]*segIndex), refs: make(map[session.SegmentID]map[session.SessionID]session.Bound), refPaths: make(map[session.SessionID]session.Path), boundHeaps: make(map[session.SegmentID]*boundHeap), children: make(map[session.SegmentID]map[session.SegmentID]struct{}), parents: make(map[session.SegmentID]session.SegmentID)}
 	s.Ledger = session.NewLedger(s, opts...)
+	if err := s.rebuildReferences(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -424,6 +465,9 @@ func (s *Store) TruncateSegment(ctx context.Context, id session.SegmentID, throu
 	for _, c := range commits[keep:] {
 		dropped = append(dropped, c.CommitID)
 	}
+	if err := s.queueReclaim(id, dropped); err != nil {
+		return ledger.Head{}, nil, err
+	}
 	s.dropIndex(id)
 	if err := rewriteLog(path, commits[:keep]); err != nil {
 		return ledger.Head{}, nil, err
@@ -443,15 +487,146 @@ func (s *Store) RemoveSegment(ctx context.Context, id session.SegmentID) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	referenced, err := s.referenced(id)
+	if len(s.refs[id]) != 0 {
+		return &session.Error{Code: session.ErrReferenced, Operation: "collect", Detail: fmt.Sprintf("segment %s is named by a live path", id)}
+	}
+	if len(s.children[id]) != 0 {
+		return &session.Error{Code: session.ErrReferenced, Operation: "collect", Detail: fmt.Sprintf("segment %s is still referenced", id)}
+	}
+	parentID, hasParent := s.parents[id]
+	if header, dir, err := s.loadSegment(id, "collect"); err == nil {
+		if header.Parent != nil {
+			parentID, hasParent = header.Parent.Segment, true
+		}
+		commits, _, _, _, err := readLog(filepath.Join(dir, logFile), "", "collect")
+		if err != nil {
+			return err
+		}
+		ids := make([]ledger.CommitID, len(commits))
+		for i := range commits {
+			ids[i] = commits[i].CommitID
+		}
+		if err := s.queueReclaim(id, ids); err != nil {
+			return err
+		}
+	} else if !session.IsCode(err, session.ErrNotFound) {
+		return err
+	}
+	s.dropIndex(id)
+	if err := os.RemoveAll(s.segmentDir(id)); err != nil {
+		return err
+	}
+	if hasParent {
+		delete(s.children[parentID], id)
+		if len(s.children[parentID]) == 0 {
+			delete(s.children, parentID)
+		}
+	}
+	delete(s.parents, id)
+	return nil
+}
+
+func (s *Store) reclaimPath() string { return filepath.Join(s.root, reclaimFile) }
+
+// queueReclaim is write-ahead: a crash after this atomic write leaves enough
+// information to retry claim release, while consumers verify the commits are
+// actually absent before releasing anything.
+func (s *Store) queueReclaim(segment session.SegmentID, commits []ledger.CommitID) error {
+	if len(commits) == 0 {
+		return nil
+	}
+	path := s.reclaimPath()
+	var events []session.ReclaimEvent
+	data, err := os.ReadFile(path)
+	if err == nil {
+		if err := json.Unmarshal(data, &events); err != nil {
+			return fmt.Errorf("decode reclaim outbox: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	copyIDs := append([]ledger.CommitID(nil), commits...)
+	encoded, err := json.Marshal(struct {
+		Segment session.SegmentID `json:"segment"`
+		Commits []ledger.CommitID `json:"commits"`
+	}{segment, copyIDs})
 	if err != nil {
 		return err
 	}
-	if referenced {
-		return &session.Error{Code: session.ErrReferenced, Operation: "collect", Detail: fmt.Sprintf("segment %s is still referenced", id)}
+	sum := sha256.Sum256(encoded)
+	id := hex.EncodeToString(sum[:])
+	for _, event := range events {
+		if event.ID == id {
+			return nil
+		}
 	}
-	s.dropIndex(id)
-	return os.RemoveAll(s.segmentDir(id))
+	events = append(events, session.ReclaimEvent{ID: id, Segment: segment, Commits: copyIDs})
+	updated, err := json.Marshal(events)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, updated)
+}
+
+func (s *Store) PendingReclaims(ctx context.Context) ([]session.ReclaimEvent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(s.reclaimPath())
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var events []session.ReclaimEvent
+	if err := json.Unmarshal(data, &events); err != nil {
+		return nil, fmt.Errorf("decode reclaim outbox: %w", err)
+	}
+	return events, nil
+}
+
+func (s *Store) CommitExists(ctx context.Context, id session.SegmentID, commitID ledger.CommitID) (bool, error) {
+	_, ok, err := s.LookupCommit(ctx, id, commitID)
+	if session.IsCode(err, session.ErrNotFound) {
+		return false, nil
+	}
+	return ok, err
+}
+
+func (s *Store) AcknowledgeReclaim(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(s.reclaimPath())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var events []session.ReclaimEvent
+	if err := json.Unmarshal(data, &events); err != nil {
+		return fmt.Errorf("decode reclaim outbox: %w", err)
+	}
+	filtered := events[:0]
+	for _, event := range events {
+		if event.ID != id {
+			filtered = append(filtered, event)
+		}
+	}
+	if len(filtered) == 0 {
+		return os.Remove(s.reclaimPath())
+	}
+	updated, err := json.Marshal(filtered)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(s.reclaimPath(), updated)
 }
 
 // SpanBound is the greatest end among live roots whose path names id.
@@ -467,23 +642,112 @@ func (s *Store) SpanBound(ctx context.Context, id session.SegmentID) (session.Bo
 
 // spanBoundLocked is SpanBound. The caller holds s.mu.
 func (s *Store) spanBoundLocked(id session.SegmentID) (session.Bound, bool, error) {
+	h := s.boundHeaps[id]
+	for h != nil && h.Len() > 0 {
+		candidate := (*h)[0]
+		if current, ok := s.refs[id][candidate.session]; ok && current == candidate.bound {
+			return candidate.bound, true, nil
+		}
+		heap.Pop(h)
+	}
+	return session.Bound{}, false, nil
+}
+
+// rebuildReferences creates the disposable path-span index from the durable
+// parent-edge graph. It runs once when this single-process file store opens.
+func (s *Store) rebuildReferences() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	roots, err := s.readRoots()
 	if err != nil {
-		return session.Bound{}, false, err
+		return err
 	}
-	var ends []session.Bound
+	entries, err := os.ReadDir(filepath.Join(s.root, segmentsDir))
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		header, err := readHeader(filepath.Join(s.root, segmentsDir, entry.Name()))
+		if err != nil || header.Parent == nil {
+			continue
+		}
+		if s.children[header.Parent.Segment] == nil {
+			s.children[header.Parent.Segment] = make(map[session.SegmentID]struct{})
+		}
+		s.children[header.Parent.Segment][header.ID] = struct{}{}
+		s.parents[header.ID] = header.Parent.Segment
+	}
 	for i := range roots {
 		if roots[i].Deleted {
 			continue
 		}
-		for _, span := range roots[i].Path {
-			if span.Segment == id {
-				ends = append(ends, span.End)
-			}
+		path, err := s.edgePath(roots[i].Tip, nil)
+		if err != nil {
+			return err
 		}
+		s.setReferences(roots[i].ID, path)
 	}
-	bound, ok := session.MaxBound(ends)
-	return bound, ok, nil
+	return nil
+}
+
+// edgePath reconstructs a root-to-tip path using only segment parent edges.
+// pending is the not-yet-persisted child used by CreateSession.
+func (s *Store) edgePath(tip session.SegmentID, pending *session.Segment) (session.Path, error) {
+	var chain []session.Segment
+	seen := map[session.SegmentID]bool{}
+	for id := tip; ; {
+		if seen[id] {
+			return nil, segerr("path", id, "parent cycle")
+		}
+		seen[id] = true
+		var seg session.Segment
+		if pending != nil && pending.ID() == id {
+			seg = *pending
+		} else {
+			header, _, err := s.loadSegment(id, "path")
+			if err != nil {
+				return nil, err
+			}
+			seg = session.Segment{Header: header}
+		}
+		chain = append(chain, seg)
+		parent := seg.Parent()
+		if parent == nil {
+			break
+		}
+		id = parent.Segment
+	}
+	path := make(session.Path, len(chain))
+	for i := range chain {
+		seg := chain[len(chain)-1-i]
+		span := session.Span{Segment: seg.ID(), From: seg.Seed().Next, End: session.OpenBound()}
+		if i+1 < len(chain) {
+			span.End = session.ThroughBound(chain[len(chain)-2-i].Parent().Seq)
+		}
+		path[i] = span
+	}
+	return path, nil
+}
+
+func (s *Store) setReferences(sid session.SessionID, path session.Path) {
+	for _, span := range s.refPaths[sid] {
+		delete(s.refs[span.Segment], sid)
+	}
+	s.refPaths[sid] = append(session.Path(nil), path...)
+	for _, span := range path {
+		if s.refs[span.Segment] == nil {
+			s.refs[span.Segment] = make(map[session.SessionID]session.Bound)
+		}
+		s.refs[span.Segment][sid] = span.End
+		if s.boundHeaps[span.Segment] == nil {
+			h := boundHeap{}
+			s.boundHeaps[span.Segment] = &h
+		}
+		heap.Push(s.boundHeaps[span.Segment], boundRef{session: sid, bound: span.End})
+	}
 }
 
 // DropOrphanSpans has nothing to drop: the path lives on the root file, and
@@ -494,36 +758,6 @@ func (s *Store) DropOrphanSpans(ctx context.Context) error {
 
 // referenced reports whether a live root's tip or any segment's parent
 // edge names id.
-func (s *Store) referenced(id session.SegmentID) (bool, error) {
-	roots, err := s.readRoots()
-	if err != nil {
-		return false, err
-	}
-	for i := range roots {
-		r := &roots[i]
-		if !r.Deleted && r.Tip == id {
-			return true, nil
-		}
-	}
-	entries, err := os.ReadDir(filepath.Join(s.root, segmentsDir))
-	if err != nil {
-		return false, err
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		h, err := readHeader(filepath.Join(s.root, segmentsDir, e.Name()))
-		if err != nil {
-			continue
-		}
-		if h.Parent != nil && h.Parent.Segment == id {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // --- roots (SessionStore) -----------------------------------------------------------
 
 // ownerRecord is the persisted root: the Session's segment and its writer
@@ -611,6 +845,13 @@ func (s *Store) CreateSession(ctx context.Context, seg session.Segment, rec sess
 			return segerr("create", seg.Header.Parent.Segment, err.Error())
 		}
 	}
+	canonical, err := s.edgePath(seg.ID(), &seg)
+	if err != nil {
+		return err
+	}
+	if !samePath(canonical, rec.Path) {
+		return kerr(session.ErrCorrupt, "create", rec.ID, "stored path does not match segment parent edges")
+	}
 	if err := s.requireRetainedCommits(rec.ID, seg, rec.Path); err != nil {
 		return err
 	}
@@ -624,7 +865,30 @@ func (s *Store) CreateSession(ctx context.Context, seg session.Segment, rec sess
 	if err := writeAtomic(filepath.Join(dir, headerFile), raw); err != nil {
 		return err
 	}
-	return s.saveRoot(rec.ID, ownerRecord{SessionRecord: rec})
+	if seg.Header.Parent != nil {
+		if s.children[seg.Header.Parent.Segment] == nil {
+			s.children[seg.Header.Parent.Segment] = make(map[session.SegmentID]struct{})
+		}
+		s.children[seg.Header.Parent.Segment][seg.ID()] = struct{}{}
+		s.parents[seg.ID()] = seg.Header.Parent.Segment
+	}
+	if err := s.saveRoot(rec.ID, ownerRecord{SessionRecord: rec}); err != nil {
+		return err
+	}
+	s.setReferences(rec.ID, canonical)
+	return nil
+}
+
+func samePath(a, b session.Path) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // requireRetainedCommits reports ErrNotFound when a closed span's Through,
@@ -873,11 +1137,11 @@ func (s *Store) DeleteRecord(ctx context.Context, sid session.SessionID) (sessio
 		return session.SessionRecord{}, kerr(session.ErrOwned, "delete", sid, fmt.Sprintf("owned by epoch %d", owner.Epoch))
 	}
 	prior := owner.SessionRecord
-	if len(prior.Path) > 0 {
-		if err := prior.Path.Validate(prior.Tip); err != nil {
-			return session.SessionRecord{}, kerr(session.ErrCorrupt, "delete", sid, err.Error())
-		}
+	path, err := s.edgePath(prior.Tip, nil)
+	if err != nil {
+		return session.SessionRecord{}, err
 	}
+	prior.Path = path
 	// A tombstone, not a removal: the SessionID stays taken.
 	// The path is cleared in the same write, so this root stops naming
 	// segments. Tip stays: a tombstone may name a segment Collect removes.
@@ -886,6 +1150,7 @@ func (s *Store) DeleteRecord(ctx context.Context, sid session.SessionID) (sessio
 	if err := s.saveRoot(sid, owner); err != nil {
 		return session.SessionRecord{}, err
 	}
+	s.setReferences(sid, nil)
 	// The Session's derived data goes with its root.
 	if err := os.RemoveAll(s.sessionDir(sid)); err != nil {
 		return session.SessionRecord{}, err

@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// SegmentStore is the adapter port for nodes: independent, append-only
-// segments and their indexes. It knows nothing of Sessions, forks or
-// reachability.
+// SegmentStore is the adapter port for independent append-only segments and
+// their commit indexes.
 type SegmentStore interface {
 	// Segment returns a node; ErrNotFound when absent.
 	Segment(context.Context, SegmentID) (Segment, error)
@@ -88,7 +87,7 @@ type MaintenanceStore interface {
 	ListSegments(context.Context) ([]SegmentID, error)
 	// ListRecords returns every root.
 	ListRecords(context.Context) ([]SessionRecord, error)
-	// CreateSession persists a new segment, the root's path spans and the
+	// CreateSession persists a new segment, the root's path cache and the
 	// root, the root last; the whole lands or nothing does.
 	// Both the SessionID and the SegmentID must be new: ErrConflict when
 	// either exists, ErrDeleted when the SessionID was deleted.
@@ -97,35 +96,42 @@ type MaintenanceStore interface {
 	// being removed while the edge stands: a vanished parent is
 	// ErrNotFound. Each closed span's Through commit and the parent edge's
 	// commit must also still exist; a missing one is ErrNotFound and
-	// nothing is written. The span insert holds the same per-segment lock
-	// as TruncateSegment.
+	// nothing is written. The adapter derives retention references from the
+	// parent-edge graph and commits them with root creation.
 	CreateSession(context.Context, Segment, SessionRecord) error
-	// SpanBound is the greatest end among the path spans that still name
-	// the segment; ok is false when none do. An open end retains every
-	// commit the segment has. DropOrphanSpans deletes path spans whose
-	// session is not a live root.
+	// SpanBound is the greatest end among live roots whose edge-derived path
+	// names the segment; ok is false when none do. An open end retains every
+	// commit the segment has. The adapter maintains this index incrementally.
 	SpanBound(ctx context.Context, id SegmentID) (Bound, bool, error)
+	// DropOrphanSpans removes stale derived reference-index entries.
 	DropOrphanSpans(context.Context) error
 	// TruncateSegment drops the segment's own commits after through and
 	// returns the head afterwards plus the CommitIDs it actually removed.
 	// Under the same per-segment lock CreateSession holds, it re-reads the
-	// greatest span still naming the segment: an open span deletes nothing
+	// greatest edge-derived span still naming the segment: an open span deletes nothing
 	// and a greater Through raises the cut. Nothing removed yields the
 	// unchanged head and an empty list.
 	TruncateSegment(ctx context.Context, id SegmentID, through ledger.CommitSeq) (ledger.Head, []ledger.CommitID, error)
 	// RemoveSegment deletes the node when nothing references it, atomically
 	// with the check: a root whose Tip is the segment, a segment
-	// whose Parent edge names it, or a path span still naming it makes the
+	// whose Parent edge names it, or an edge-derived live span still naming it makes the
 	// removal ErrReferenced and nothing is removed. The adapter enforces
 	// the check with its own consistency (a foreign key, a check under the
 	// store lock).
 	RemoveSegment(context.Context, SegmentID) error
-	// DeleteRecord marks a root deleted and drops its path spans in the
-	// same write, returning the record as it was, including the
-	// path. ErrOwned while a Lease is live, and then nothing is written. A
-	// nonempty path that does not validate is ErrCorrupt and nothing is
+	// DeleteRecord marks a root deleted and drops its derived references in
+	// the same transaction, returning the record with its path reconstructed
+	// from parent edges. ErrOwned while a Lease is live, and then nothing is
 	// written. Record and ListRecords do not return deleted roots.
 	DeleteRecord(context.Context, SessionID) (SessionRecord, error)
+	// PendingReclaims returns durable events for commits removed from segments.
+	// Events are retained until acknowledged after their external retention
+	// claims have been released.
+	PendingReclaims(context.Context) ([]ReclaimEvent, error)
+	// CommitExists reports whether the segment still holds commitID.
+	CommitExists(context.Context, SegmentID, ledger.CommitID) (bool, error)
+	// AcknowledgeReclaim removes a completed outbox event idempotently.
+	AcknowledgeReclaim(context.Context, string) error
 }
 
 // Storage is what an adapter implements: the three ports over one
