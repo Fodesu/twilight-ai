@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,8 +25,13 @@ type Config struct {
 	DataDir       string            `json:"data_dir"`
 	Workspace     string            `json:"workspace"`
 	ContextWindow int               `json:"context_window"`
+	TLS           TLSConfig         `json:"tls"`
 	MCPServers    []MCPServerConfig `json:"mcp_servers,omitempty"`
 	TUI           TUIConfig         `json:"tui"`
+}
+
+type TLSConfig struct {
+	Enabled bool `json:"enabled"`
 }
 
 type MCPServerConfig struct {
@@ -79,7 +85,7 @@ func (p *StatusPosition) UnmarshalJSON(data []byte) error {
 }
 
 func Default() Config {
-	return Config{Provider: "openai-responses", RPC: "http://127.0.0.1:7337", Listen: "127.0.0.1:7337", Workspace: ".", ContextWindow: 128000, TUI: TUIConfig{StatusPosition: "bottom", MouseMode: "app", StartupSession: StartupSessionNew}}
+	return Config{Provider: "openai-responses", RPC: "http://127.0.0.1:7337", Listen: "127.0.0.1:7337", Workspace: ".", ContextWindow: 128000, TLS: TLSConfig{Enabled: true}, TUI: TUIConfig{StatusPosition: "bottom", MouseMode: "app", StartupSession: StartupSessionNew}}
 }
 
 func DefaultPath() (string, error) {
@@ -182,6 +188,12 @@ func (c *Config) Resolve(overrides map[string]string) error {
 		}
 		c.ContextWindow = window
 	}
+	if c.TLS.Enabled {
+		if endpoint, err := url.Parse(c.RPC); err == nil && endpoint.Scheme == "http" && loopbackHost(endpoint.Hostname()) {
+			endpoint.Scheme = "https"
+			c.RPC = endpoint.String()
+		}
+	}
 	return nil
 }
 
@@ -218,6 +230,15 @@ func CanonicalProvider(provider string) (string, error) {
 }
 
 func (c Config) Validate() error {
+	if c.TLS.Enabled {
+		host, _, err := net.SplitHostPort(c.Listen)
+		if err != nil {
+			return fmt.Errorf("invalid listen address: %w", err)
+		}
+		if !loopbackHost(host) {
+			return errors.New("automatic local TLS requires a loopback listen address")
+		}
+	}
 	seenMCP := make(map[string]struct{}, len(c.MCPServers))
 	for _, server := range c.MCPServers {
 		if server.Name == "" || server.Command == "" {
@@ -256,6 +277,14 @@ func (c Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (c Config) CredentialID() string {

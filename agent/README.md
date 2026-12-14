@@ -12,27 +12,28 @@ commands also need `rg` and `ast-grep`. From the repository root, build the
 agent and connect a model:
 
 ```sh
-go build -o /tmp/twilight-agentd ./agent/cmd/agentd
 cargo build --release --manifest-path agent/cli/Cargo.toml
+go build -o agent/cli/target/release/agentd ./agent/cmd/agentd
 export PATH="$PWD/agent/cli/target/release:$PATH"
-twilight-agent login --provider openai-responses --model MODEL_ID
+twilight login --provider openai-responses --model MODEL_ID
 # Enter the API key at the hidden prompt.
 ```
 
-Start the daemon in one terminal:
+Start the client:
 
 ```sh
-/tmp/twilight-agentd --workspace .
+twilight
 ```
 
-Open the client in another terminal:
+For a loopback RPC address, the TUI starts agentd automatically when it is not
+running. It looks for `agentd` next to `twilight`, then on `PATH`. Set
+`TWILIGHT_AGENTD` to select another binary. `twilight resume` uses the same
+startup behavior.
 
-```sh
-agent/cli/target/release/twilight-agent
-```
-
-The daemon listens on `127.0.0.1:7337`. Use `--workspace PATH` to choose the
-project it can access. Keep the listener on a trusted local interface.
+The daemon listens on `https://127.0.0.1:7337`. Use `workspace` in `config.json` or
+`TWILIGHT_AGENT_WORKSPACE` to choose the project it can access. Keep the
+listener on a trusted local interface. To manage it explicitly, use `twilight
+daemon start`, `twilight daemon status`, or `twilight daemon stop`.
 
 ## Use Another Provider
 
@@ -43,13 +44,13 @@ checks the key on the next request.
 For Anthropic Messages:
 
 ```sh
-twilight-agent login --provider anthropic --model MODEL_ID
+twilight login --provider anthropic --model MODEL_ID
 ```
 
 For an OpenAI-compatible Chat Completions service, set its endpoint:
 
 ```sh
-twilight-agent login --provider openai-completions \
+twilight login --provider openai-completions \
   --model MODEL_ID --base-url https://example.com/v1
 ```
 
@@ -67,7 +68,7 @@ another session and `/resume` to search saved sessions.
 For a single prompt without opening the interactive interface, use:
 
 ```sh
-twilight-agent run 'Explain the main packages in this repository'
+twilight run 'Explain the main packages in this repository'
 ```
 
 `run --yes` approves requested tools for that invocation. `--json` streams
@@ -104,6 +105,31 @@ reference an environment variable, for example `"key": "${MODEL_API_KEY}"`.
 Sessions are saved under `~/.config/twilight/session/` or the XDG config
 directory. When provider execution is enabled, each data directory belongs to
 one workspace. Use a separate data directory for each concurrently open project.
+
+## Local HTTPS
+
+Local Connect RPC uses HTTPS by default. With `tls.enabled` set to true, a
+loopback `http` RPC URL is resolved as `https`. The daemon creates a private CA
+and server certificate under the configuration directory's `tls/` subdirectory.
+The client trusts only that CA for the local connection. Server certificates
+cover `localhost`, `127.0.0.1`, and `::1`, and are renewed automatically.
+
+Private keys are stored with owner-only permissions. Automatic certificate
+creation requires a loopback listen address. TLS encrypts the connection and
+authenticates the server; it does not add client authentication. Restart the
+daemon after changing TLS settings.
+
+To use plaintext local HTTP instead, set both fields:
+
+```json
+{
+  "rpc": "http://127.0.0.1:7337",
+  "tls": {"enabled": false}
+}
+```
+
+`agentbench` loads the same default CA for loopback HTTPS. Use `--ca PATH` to
+select another CA file.
 
 ## Add MCP Tools
 

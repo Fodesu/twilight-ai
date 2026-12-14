@@ -146,7 +146,22 @@ async fn main() -> Result<()> {
     let mut settings = file.load(false)?;
     settings.resolve(cli.rpc)?;
     settings.validate()?;
-    let rpc = Rpc::new(settings.rpc)?;
+    let auto_start = matches!(&command, Command::Tui | Command::Resume { .. })
+        && daemon::is_local_endpoint(&settings.rpc);
+    let local_ca = (settings.tls.enabled && daemon::is_local_endpoint(&settings.rpc)).then(|| {
+        file.path()
+            .parent()
+            .expect("configuration path has a parent")
+            .join("tls/ca.pem")
+    });
+    if auto_start && local_ca.as_ref().is_some_and(|path| !path.exists()) {
+        daemon::run(&file, None, daemon::Command::Start)
+            .context("start agentd to create the local CA")?;
+    }
+    let rpc = Rpc::new_with_ca(settings.rpc, local_ca)?;
+    if auto_start {
+        daemon::ensure_started(&file, None, &rpc).await?;
+    }
     match command {
         Command::Completions { .. }
         | Command::Login(_)

@@ -1,10 +1,11 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use connectrpc::{
     ConnectError, ErrorCode,
     client::{CallOptions, ClientConfig, HttpClient},
 };
+use rustls::pki_types::{CertificateDer, pem::PemObject};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
 use crate::proto::twilight::agent::v1::{
@@ -72,13 +73,37 @@ pub struct Rpc {
 }
 
 impl Rpc {
+    #[cfg(test)]
     pub fn new(endpoint: String) -> Result<Self> {
+        Self::new_with_ca(endpoint, None)
+    }
+
+    pub fn new_with_ca(endpoint: String, ca: Option<PathBuf>) -> Result<Self> {
         let endpoint = endpoint.trim_end_matches('/').to_owned();
         let parsed = url::Url::parse(&endpoint).context("invalid RPC endpoint")?;
         let uri = endpoint.parse().context("invalid RPC endpoint")?;
         let transport = if parsed.scheme() == "https" {
-            let roots =
-                rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            let mut roots = rustls::RootCertStore::empty();
+            if let Some(path) = ca {
+                let certificates = CertificateDer::pem_file_iter(&path)
+                    .with_context(|| format!("read local CA {}", path.display()))?;
+                let mut count = 0;
+                for certificate in certificates {
+                    let certificate = certificate
+                        .with_context(|| format!("parse local CA {}", path.display()))?;
+                    roots
+                        .add(certificate)
+                        .with_context(|| format!("trust local CA {}", path.display()))?;
+                    count += 1;
+                }
+                ensure!(
+                    count > 0,
+                    "local CA {} contains no certificates",
+                    path.display()
+                );
+            } else {
+                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            }
             let tls = rustls::ClientConfig::builder()
                 .with_root_certificates(roots)
                 .with_no_client_auth();

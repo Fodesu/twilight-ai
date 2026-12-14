@@ -22,7 +22,20 @@ pub struct Config {
     pub data_dir: String,
     pub workspace: String,
     pub context_window: u64,
+    pub tls: TLSConfig,
     pub tui: crate::ui::TuiConfig,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TLSConfig {
+    pub enabled: bool,
+}
+
+impl Default for TLSConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 impl Default for Config {
@@ -37,8 +50,21 @@ impl Default for Config {
             data_dir: String::new(),
             workspace: ".".into(),
             context_window: 128000,
+            tls: TLSConfig::default(),
             tui: crate::ui::TuiConfig::default(),
         }
+    }
+}
+
+pub fn is_local_endpoint(endpoint: &str) -> bool {
+    let Ok(url) = url::Url::parse(endpoint) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
     }
 }
 
@@ -89,6 +115,15 @@ impl Config {
                 .ok()
                 .filter(|window| *window > 0 && *window <= i64::MAX as u64)
                 .context("TWILIGHT_AGENT_CONTEXT_WINDOW must be a positive integer")?;
+        }
+        if self.tls.enabled && is_local_endpoint(&self.rpc) {
+            let mut endpoint = url::Url::parse(&self.rpc)?;
+            if endpoint.scheme() == "http" {
+                endpoint
+                    .set_scheme("https")
+                    .map_err(|_| anyhow::anyhow!("could not enable local TLS"))?;
+                self.rpc = endpoint.into();
+            }
         }
         Ok(())
     }

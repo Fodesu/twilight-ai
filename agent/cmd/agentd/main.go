@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/felinics/twilight/agent/config"
+	"github.com/felinics/twilight/agent/localtls"
 	"github.com/felinics/twilight/agent/server/connectrpc"
 	"github.com/felinics/twilight/agent/server/localapp"
 )
@@ -70,6 +72,14 @@ func main() {
 		slog.Error("invalid configuration", "error", err)
 		os.Exit(1)
 	}
+	var tlsFiles localtls.Files
+	if c.TLS.Enabled {
+		tlsFiles, err = localtls.Ensure(*configPath)
+		if err != nil {
+			slog.Error("prepare local TLS", "error", err)
+			os.Exit(1)
+		}
+	}
 	key, err := c.APIKey(*configPath)
 	if err != nil {
 		slog.Error("load credentials", "error", err)
@@ -104,6 +114,7 @@ func main() {
 		Handler:           connectrpc.NewHandler(app.Methods()),
 		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
 		ReadHeaderTimeout: 5 * time.Second,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -125,9 +136,19 @@ func main() {
 		_ = server.Shutdown(shutdownCtx)
 	}()
 
-	slog.Info("agent server listening", "address", listener.Addr().String())
-	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		slog.Error("serve", "error", err)
+	scheme := "http"
+	if c.TLS.Enabled {
+		scheme = "https"
+	}
+	slog.Info("agent server listening", "address", listener.Addr().String(), "scheme", scheme)
+	var serveErr error
+	if c.TLS.Enabled {
+		serveErr = server.ServeTLS(listener, tlsFiles.Certificate, tlsFiles.PrivateKey)
+	} else {
+		serveErr = server.Serve(listener)
+	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		slog.Error("serve", "error", serveErr)
 		os.Exit(1)
 	}
 }

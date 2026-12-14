@@ -6,7 +6,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"sort"
@@ -15,7 +17,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/felinics/twilight/agent/config"
 	agentv1 "github.com/felinics/twilight/agent/gen/twilight/agent/v1"
+	"github.com/felinics/twilight/agent/localtls"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -23,6 +27,7 @@ const servicePath = "/twilight.agent.v1.AgentService/"
 
 type options struct {
 	rpc     string
+	ca      string
 	runs    int
 	warmup  int
 	yes     bool
@@ -111,11 +116,19 @@ func run() error {
 	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
 		return errors.New("--rpc must be an HTTP(S) URL")
 	}
+	rpcClient := http.DefaultClient
+	parsedEndpoint, _ := url.Parse(endpoint)
+	if parsedEndpoint.Scheme == "https" && loopbackHost(parsedEndpoint.Hostname()) {
+		rpcClient, err = localtls.HTTPClient(settings.ca)
+		if err != nil {
+			return fmt.Errorf("load local CA: %w", err)
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	statusClient := connect.NewClient[agentv1.GetStatusRequest, agentv1.GetStatusResponse](
-		http.DefaultClient,
+		rpcClient,
 		endpoint+servicePath+"GetStatus",
 		connect.WithProtoJSON(),
 	)
@@ -128,32 +141,32 @@ func run() error {
 	}
 
 	createClient := connect.NewClient[agentv1.CreateSessionRequest, agentv1.CreateSessionResponse](
-		http.DefaultClient,
+		rpcClient,
 		endpoint+servicePath+"CreateSession",
 		connect.WithProtoJSON(),
 	)
 	settingsClient := connect.NewClient[agentv1.GetSessionSettingsRequest, agentv1.GetSessionSettingsResponse](
-		http.DefaultClient,
+		rpcClient,
 		endpoint+servicePath+"GetSessionSettings",
 		connect.WithProtoJSON(),
 	)
 	sendClient := connect.NewClient[agentv1.SendMessageRequest, agentv1.SendMessageResponse](
-		http.DefaultClient,
+		rpcClient,
 		endpoint+servicePath+"SendMessage",
 		connect.WithProtoJSON(),
 	)
 	transcriptClient := connect.NewClient[agentv1.GetTranscriptRequest, agentv1.GetTranscriptResponse](
-		http.DefaultClient,
+		rpcClient,
 		endpoint+servicePath+"GetTranscript",
 		connect.WithProtoJSON(),
 	)
 	cancelClient := connect.NewClient[agentv1.CancelTurnRequest, agentv1.CancelTurnResponse](
-		http.DefaultClient,
+		rpcClient,
 		endpoint+servicePath+"CancelTurn",
 		connect.WithProtoJSON(),
 	)
 	approveClient := connect.NewClient[agentv1.RespondToToolRequest, agentv1.RespondToToolResponse](
-		http.DefaultClient,
+		rpcClient,
 		endpoint+servicePath+"RespondToTool",
 		connect.WithProtoJSON(),
 	)
@@ -212,12 +225,17 @@ func run() error {
 func parseOptions(args []string) (options, error) {
 	rpc := os.Getenv("TWILIGHT_AGENT_RPC")
 	if rpc == "" {
-		rpc = "http://127.0.0.1:7337"
+		rpc = "https://127.0.0.1:7337"
+	}
+	configPath, err := config.DefaultPath()
+	if err != nil {
+		return options{}, err
 	}
 	flags := flag.NewFlagSet("agentbench", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	settings := options{}
 	flags.StringVar(&settings.rpc, "rpc", rpc, "agent server URL")
+	flags.StringVar(&settings.ca, "ca", localtls.CAPath(configPath), "private CA for a loopback HTTPS server")
 	flags.IntVar(&settings.runs, "runs", 5, "measured requests")
 	flags.IntVar(&settings.warmup, "warmup", 1, "warm-up requests excluded from summary")
 	flags.BoolVar(&settings.yes, "yes", false, "approve requested tool executions for every sample")
@@ -233,6 +251,14 @@ func parseOptions(args []string) (options, error) {
 	}
 	settings.prompt = flags.Arg(0)
 	return settings, nil
+}
+
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func runSample(
