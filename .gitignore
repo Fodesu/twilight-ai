@@ -30,7 +30,11 @@ go.work.sum
 # Editor/IDE
 .idea/
 .pi/
+.artideck/
 # .vscode/
+
+# Python
+__pycache__/
 
 tmp/
 agent/cli/target/
