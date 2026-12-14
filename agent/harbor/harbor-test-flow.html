@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Twilight agent × Harbor 测试流程</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #202a35;
+      background: #f5f7fa;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      --line: #c8d1dc;
+      --muted: #526171;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; }
+    main { max-width: 1440px; margin: 0 auto; padding: 36px 32px 48px; }
+    h1 { margin: 0; font-size: 26px; line-height: 1.25; font-weight: 650; }
+    .intro { margin: 8px 0 30px; color: var(--muted); font-size: 14px; }
+
+    .flow {
+      display: grid;
+      grid-template-columns: minmax(190px, 0.9fr) 42px minmax(210px, 1fr) 42px minmax(360px, 1.75fr) 42px minmax(205px, 1fr);
+      align-items: center;
+      gap: 0;
+    }
+
+    .node {
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-top: 4px solid var(--accent);
+      border-radius: 7px;
+      background: #fff;
+      padding: 18px;
+      box-shadow: 0 2px 6px rgb(26 39 54 / 5%);
+    }
+    .host { --accent: #2878b8; }
+    .harbor { --accent: #3b8c57; }
+    .container { --accent: #d27a20; }
+    .verifier { --accent: #3b8c57; }
+    .node h2, .node h3 { margin: 0; font-size: 16px; line-height: 1.35; }
+    .node .eyebrow { margin: 0 0 8px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+    .node p { margin: 10px 0 0; color: #3f4c5a; font-size: 13px; line-height: 1.55; }
+    .node ol { margin: 12px 0 0; padding-left: 19px; color: #3f4c5a; font-size: 13px; line-height: 1.7; }
+    code { overflow-wrap: anywhere; font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: .94em; color: #25364a; }
+
+    .arrow {
+      display: grid;
+      place-items: center;
+      color: #697889;
+      font-size: 25px;
+      line-height: 1;
+    }
+
+    .container {
+      padding: 15px;
+      border: 1.5px dashed #ce8c48;
+      border-radius: 8px;
+      background: #fffaf3;
+    }
+    .container-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 2px 3px 12px; }
+    .container-title h2 { font-size: 15px; }
+    .container-title span { color: #705b44; font-size: 12px; }
+    .container .node { padding: 14px; box-shadow: none; }
+    .container .node + .node { margin-top: 10px; }
+    .adapter { --accent: #9560a9; }
+    .runtime { --accent: #d27a20; }
+    .runtime p + p { margin-top: 5px; }
+
+    .support {
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr);
+      gap: 18px;
+      margin: 22px 84px 0 auto;
+      max-width: 780px;
+      align-items: stretch;
+    }
+    .support .node { min-height: 142px; }
+    .support .arrow { font-size: 21px; }
+    .task { --accent: #6741a5; }
+    .api { --accent: #2878b8; }
+    .task p, .api p { font-size: 12px; }
+
+    .outputs {
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr);
+      gap: 18px;
+      max-width: 560px;
+      margin: 22px 0 0 auto;
+    }
+    .output { --accent: #c54a4a; }
+    .logs { --accent: #647589; }
+    .output p, .logs p { font-size: 12px; }
+
+    .flow-note {
+      margin: 26px 0 0;
+      padding-top: 14px;
+      border-top: 1px solid #d8dee6;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    @media (max-width: 1050px) {
+      main { padding: 28px 20px 36px; }
+      .flow { grid-template-columns: minmax(170px, 1fr) 32px minmax(180px, 1fr); gap: 12px 0; }
+      .flow > .arrow:nth-of-type(2) { display: none; }
+      .container { grid-column: 1 / 4; }
+      .flow > .arrow:nth-of-type(3) { display: none; }
+      .verifier { grid-column: 1 / 4; }
+      .support { margin-right: 0; }
+    }
+
+    @media (max-width: 620px) {
+      main { padding: 24px 16px 32px; }
+      h1 { font-size: 22px; }
+      .intro { margin-bottom: 22px; }
+      .flow { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+      .flow > .arrow { min-height: 24px; transform: rotate(90deg); }
+      .flow > .arrow:nth-of-type(2), .flow > .arrow:nth-of-type(3) { display: grid; }
+      .container, .verifier { width: 100%; }
+      .support, .outputs { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 0; }
+      .support .node { min-height: 0; }
+      .outputs .node { min-height: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Twilight agent 如何通过 Harbor 测试</h1>
+    <p class="intro">从本地构建到 task 验收的执行链路</p>
+
+    <section class="flow" aria-label="Harbor 测试主流程">
+      <article class="node host">
+        <p class="eyebrow">HOST / OPERATOR</p>
+        <h2>宿主机</h2>
+        <ol>
+          <li>构建 <code>environment-main</code></li>
+          <li>设置模型 API key</li>
+          <li>运行 <code>harbor trial start</code></li>
+        </ol>
+      </article>
+      <div class="arrow" aria-hidden="true">→</div>
+      <article class="node harbor">
+        <p class="eyebrow">ORCHESTRATION</p>
+        <h2>Harbor Runner</h2>
+        <p>读取 <code>task.toml</code>、模型与 API 配置，启动 task 容器，并把凭据交给 Twilight adapter。</p>
+      </article>
+      <div class="arrow" aria-hidden="true">→</div>
+      <section class="container" aria-label="task 容器内部">
+        <div class="container-title">
+          <h2>Task 容器</h2>
+          <span>工作目录 <code>/app</code></span>
+        </div>
+        <article class="node adapter">
+          <p class="eyebrow">HARBOR ADAPTER</p>
+          <h3><code>TwilightAgent</code></h3>
+          <p>映射模型、key 和 <code>TWILIGHT_AGENT_*</code> 配置，检查 <code>agentd</code> 与 <code>twilight-agent</code> 可执行。</p>
+        </article>
+        <article class="node runtime">
+          <p class="eyebrow">LOCAL AGENT RUNTIME</p>
+          <h3><code>agentd</code> + Twilight CLI</h3>
+          <p>启动 <code>agentd</code> 于 <code>127.0.0.1:7337</code>，等到 status 就绪后运行 <code>twilight-agent run --yes --json</code>。</p>
+        </article>
+      </section>
+      <div class="arrow" aria-hidden="true">→</div>
+      <article class="node verifier">
+        <p class="eyebrow">TASK VERIFIER</p>
+        <h2>Harbor 验收</h2>
+        <p>执行 <code>tests/test.sh</code>，精确比较结果文件内容，并写入 <code>/logs/verifier/reward.txt</code>。</p>
+      </article>
+    </section>
+
+    <section class="support" aria-label="输入与外部模型服务">
+      <article class="node task">
+        <p class="eyebrow">TASK INPUT</p>
+        <h3><code>instruction.md</code></h3>
+        <p>要求在仓库根目录创建两行结果，分别写 daemon 入口目录和 Rust CLI 项目目录。</p>
+      </article>
+      <article class="node api">
+        <p class="eyebrow">MODEL CONNECTION</p>
+        <h3>模型 API</h3>
+        <p>agentd 按 Harbor 提供的 OpenAI-compatible 或 Anthropic endpoint 发起模型请求。</p>
+      </article>
+    </section>
+
+    <section class="outputs" aria-label="Agent 产生的文件与日志">
+      <article class="node output">
+        <p class="eyebrow">AGENT OUTPUT</p>
+        <h3><code>bench-result.txt</code></h3>
+        <p><code>agent/cmd/agentd</code><br><code>agent/cli</code></p>
+      </article>
+      <article class="node logs">
+        <p class="eyebrow">TRIAL LOG</p>
+        <h3><code>/logs/agent/</code></h3>
+        <p>CLI JSONL 输出写入 <code>twilight.jsonl</code>，供 Harbor 保存本次 trial 日志。</p>
+      </article>
+    </section>
+
+    <p class="flow-note">Verifier 的通过条件是 <code>bench-result.txt</code> 只包含预期的两行路径。符合时 reward 为 <code>1</code>，否则为 <code>0</code>。</p>
+  </main>
+</body>
+</html>

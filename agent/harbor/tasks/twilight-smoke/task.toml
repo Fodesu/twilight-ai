@@ -1,0 +1,23 @@
+schema_version = "1.0"
+
+[task]
+name = "twilight/harbor-smoke"
+description = "Identify the Twilight daemon and CLI project paths."
+authors = [{ name = "Twilight contributors", email = "dev@twilight.invalid" }]
+keywords = ["terminal", "repository-navigation"]
+
+[metadata]
+difficulty = "easy"
+category = "programming"
+
+[verifier]
+timeout_sec = 30.0
+
+[agent]
+timeout_sec = 180.0
+
+[environment]
+build_timeout_sec = 1200.0
+docker_image = "environment-main:latest"
+workdir = "/app"
+network_mode = "public"

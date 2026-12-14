@@ -1,0 +1,4 @@
+services:
+  main:
+    image: environment-main:latest
+    working_dir: /app

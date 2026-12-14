@@ -1,0 +1,8 @@
+.git
+.aws
+.codex
+.agents
+**/target
+**/node_modules
+**/trials
+agent/harbor/tasks/twilight-smoke
