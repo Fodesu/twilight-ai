@@ -30,6 +30,7 @@ import (
 	"github.com/felinics/twilight/agentcore/turn/sessionstore"
 	"github.com/felinics/twilight/sdk"
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -76,6 +77,7 @@ type App struct {
 	defaultModel   string
 	baseModel      turn.ModelRef
 	providerName   string
+	mcpSessions    []*mcp.ClientSession
 	sessionVersion atomic.Uint64
 }
 
@@ -331,7 +333,16 @@ func (a *App) GetTranscript(ctx context.Context, req map[string]any) (map[string
 				return nil, e
 			}
 			entry["text"] = body.Text()
-			entry["calls"] = body.Calls
+			calls := make([]map[string]any, 0, len(body.Calls))
+			for _, call := range body.Calls {
+				calls = append(calls, map[string]any{
+					"callId":         call.CallID,
+					"providerCallId": call.ProviderCallID,
+					"name":           call.Name,
+					"input":          call.Input,
+				})
+			}
+			entry["calls"] = calls
 			entry["usage"] = body.Result.Usage
 		case chatlog.EntryToolResult:
 			value, ok := surface.ToolResults.Get(chatlog.ToolResultID(ref.ID))
@@ -509,7 +520,7 @@ func (a *App) RespondToTool(ctx context.Context, req map[string]any) (map[string
 	actor.mu.Lock()
 	defer actor.mu.Unlock()
 	responseID := stringField(req, "responseId")
-	response, tool, found, err := a.pendingToolResponse(ctx, actor, responseID)
+	response, policy, found, err := a.pendingToolResponse(ctx, actor, responseID)
 	if err != nil {
 		return nil, err
 	}
@@ -525,7 +536,7 @@ func (a *App) RespondToTool(ctx context.Context, req map[string]any) (map[string
 		if modeErr != nil {
 			return nil, modeErr
 		}
-		if mode.denies(tool) {
+		if mode.denies(policy) {
 			return nil, approvalDeniedError()
 		}
 	}

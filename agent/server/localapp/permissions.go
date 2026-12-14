@@ -53,8 +53,8 @@ func (mode PermissionMode) autoApproves(tool turn.ToolRef) bool {
 	}
 }
 
-func (mode PermissionMode) denies(tool turn.ToolRef) bool {
-	return mode == PermissionReadOnly && (tool == "local/edit_file/v1" || tool == "local/shell/v1")
+func (mode PermissionMode) denies(policy turn.ResponsePolicy) bool {
+	return mode == PermissionReadOnly && policy == turn.ApprovalRequired
 }
 
 func (mode PermissionMode) systemInstruction() string {
@@ -114,14 +114,14 @@ func base64PermissionSettings(value string) (storage.SessionSettings, error) {
 	return settings, err
 }
 
-func (a *App) pendingToolResponse(ctx context.Context, actor *activation, responseID string) (turn.ResponseRequest, turn.ToolRef, bool, error) {
+func (a *App) pendingToolResponse(ctx context.Context, actor *activation, responseID string) (turn.ResponseRequest, turn.ResponsePolicy, bool, error) {
 	value, _, err := actor.writer.Projections().Load(ctx, actor.writer.SessionID(), sessionstore.MachineProjectionID, sessionstore.MachineProjection.Version)
 	if err != nil {
-		return turn.ResponseRequest{}, "", false, err
+		return turn.ResponseRequest{}, turn.ResponsePolicy(0), false, err
 	}
 	machine, ok := value.(sessionstore.Machine)
 	if !ok {
-		return turn.ResponseRequest{}, "", false, errors.New("permission mode: invalid turn machine projection")
+		return turn.ResponseRequest{}, turn.ResponsePolicy(0), false, errors.New("permission mode: invalid turn machine projection")
 	}
 	for _, state := range machine.Active {
 		step, ok := state.Current.(turn.ToolStep)
@@ -130,11 +130,11 @@ func (a *App) pendingToolResponse(ctx context.Context, actor *activation, respon
 		}
 		for _, call := range step.Calls {
 			if call.Status == turn.ToolWaiting && call.Waiting != nil && string(call.Waiting.ID) == responseID {
-				return *call.Waiting, call.ToolRef, true, nil
+				return *call.Waiting, call.Policy, true, nil
 			}
 		}
 	}
-	return turn.ResponseRequest{}, "", false, nil
+	return turn.ResponseRequest{}, turn.ResponsePolicy(0), false, nil
 }
 
 func (a *App) autoResolveApprovals(ctx context.Context, actor *activation) (int, error) {
@@ -161,7 +161,7 @@ func (a *App) autoResolveApprovals(ctx context.Context, actor *activation) (int,
 				continue
 			}
 			approved := mode.autoApproves(call.ToolRef)
-			if !approved && !mode.denies(call.ToolRef) {
+			if !approved && !mode.denies(call.Policy) {
 				continue
 			}
 			if err := a.commitToolResponse(ctx, actor, *call.Waiting, approved); err != nil {

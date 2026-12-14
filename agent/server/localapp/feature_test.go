@@ -233,7 +233,7 @@ func TestCodingWorkflowOverConnect(t *testing.T) {
 			}
 			call := entries[1].(map[string]any)["calls"].([]any)[0].(map[string]any)
 			result := entries[2].(map[string]any)
-			if call["CallID"] == "" || result["callId"] != call["CallID"] {
+			if call["callId"] == "" || result["callId"] != call["callId"] {
 				t.Fatalf("tool result lost call identity: %v", entries)
 			}
 			if len(entries) != 4 {

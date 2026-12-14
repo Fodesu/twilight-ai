@@ -32,6 +32,7 @@ type ToolContract struct {
 	Ref        turn.ToolRef         `json:"ref"`
 	Definition model.ToolDefinition `json:"definition"`
 	Policy     turn.ResponsePolicy  `json:"policy"`
+	Exposure   ToolExposure         `json:"exposure,omitempty"`
 	// Replay is the tool's declared replay policy; it enters the preset
 	// digest and the frozen ToolSpec. Omitted when unknown.
 	Replay turn.ReplayPolicy `json:"replay,omitempty"`
@@ -39,6 +40,13 @@ type ToolContract struct {
 	// digest and the frozen ToolSpec. Omitted for process placement.
 	Placement turn.ToolPlacement `json:"placement,omitempty"`
 }
+
+type ToolExposure string
+
+const (
+	ToolExposureAlways   ToolExposure = "always"
+	ToolExposureOnSearch ToolExposure = "on_search"
+)
 
 // AgentPreset is the decision identity a Turn is started under: every
 // input to the model-request layer that must be the same when another process
@@ -99,6 +107,11 @@ func ValidatePreset(p *AgentPreset) error {
 	}
 	if p.Scheduling.MaxParallel < 0 {
 		return errors.New("preset: preset scheduling MaxParallel is negative")
+	}
+	for _, tool := range p.Tools {
+		if tool.Exposure != "" && tool.Exposure != ToolExposureAlways && tool.Exposure != ToolExposureOnSearch {
+			return fmt.Errorf("preset: tool %q has unknown exposure %q", tool.Ref, tool.Exposure)
+		}
 	}
 	return nil
 }

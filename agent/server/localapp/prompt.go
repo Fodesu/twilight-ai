@@ -46,13 +46,56 @@ func (b contextBuilder) Build(ctx context.Context, in prompt.Input) (prompt.Prom
 	for i := range in.Inputs {
 		ids[i] = in.Inputs[i].ID
 	}
-	specs, definitions, err := prompt.ToolSpecs(b.preset.Tools)
+	tools := disclosedTools(b.preset.Tools, entries)
+	specs, definitions, err := prompt.ToolSpecs(tools)
 	if err != nil {
 		return prompt.Prompt{}, err
 	}
 	maxTokens := 8192
 	request := model.ModelRequest{Model: string(b.preset.Model), System: b.preset.SystemPrompt, Messages: messages, Tools: definitions, MaxTokens: &maxTokens}
 	return prompt.Prompt{Model: b.preset.Model, Request: request, InputIDs: ids, Token: turn.PromptToken(digest), Tools: specs}, nil
+}
+
+func disclosedTools(all []preset.ToolContract, entries []chatlog.Materialized) []preset.ToolContract {
+	var discovered map[string]struct{}
+	callNames := make(map[chatlog.CallID]string)
+	for _, entry := range entries {
+		for _, call := range entry.Calls {
+			callNames[call.CallID] = call.Name
+		}
+	}
+	for _, entry := range entries {
+		if entry.Entry.Kind != chatlog.EntryToolResult || entry.Entry.ToolResult.Status != chatlog.ToolSuccess {
+			continue
+		}
+		if callNames[entry.Entry.ToolResult.CallID] != "tool_search" {
+			continue
+		}
+		var result struct {
+			Tools []struct {
+				Ref turn.ToolRef `json:"ref"`
+			} `json:"tools"`
+		}
+		if json.Unmarshal([]byte(entry.Text()), &result) != nil {
+			continue
+		}
+		if discovered == nil {
+			discovered = make(map[string]struct{})
+		}
+		for _, tool := range result.Tools {
+			discovered[string(tool.Ref)] = struct{}{}
+		}
+	}
+	selected := make([]preset.ToolContract, 0, len(all))
+	for _, tool := range all {
+		if tool.Exposure == preset.ToolExposureOnSearch {
+			if _, exposed := discovered[string(tool.Ref)]; !exposed {
+				continue
+			}
+		}
+		selected = append(selected, tool)
+	}
+	return selected
 }
 
 func replay(entries []chatlog.Materialized) ([]model.Message, error) {

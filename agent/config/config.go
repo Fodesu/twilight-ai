@@ -15,16 +15,24 @@ import (
 )
 
 type Config struct {
-	Provider      string    `json:"provider"`
-	Model         string    `json:"model"`
-	BaseURL       string    `json:"base_url"`
-	Key           string    `json:"key"`
-	RPC           string    `json:"rpc"`
-	Listen        string    `json:"listen"`
-	DataDir       string    `json:"data_dir"`
-	Workspace     string    `json:"workspace"`
-	ContextWindow int       `json:"context_window"`
-	TUI           TUIConfig `json:"tui"`
+	Provider      string            `json:"provider"`
+	Model         string            `json:"model"`
+	BaseURL       string            `json:"base_url"`
+	Key           string            `json:"key"`
+	RPC           string            `json:"rpc"`
+	Listen        string            `json:"listen"`
+	DataDir       string            `json:"data_dir"`
+	Workspace     string            `json:"workspace"`
+	ContextWindow int               `json:"context_window"`
+	MCPServers    []MCPServerConfig `json:"mcp_servers,omitempty"`
+	TUI           TUIConfig         `json:"tui"`
+}
+
+type MCPServerConfig struct {
+	Name    string            `json:"name"`
+	Command string            `json:"command"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
 }
 
 type TUIConfig struct {
@@ -210,6 +218,19 @@ func CanonicalProvider(provider string) (string, error) {
 }
 
 func (c Config) Validate() error {
+	seenMCP := make(map[string]struct{}, len(c.MCPServers))
+	for _, server := range c.MCPServers {
+		if server.Name == "" || server.Command == "" {
+			return errors.New("each mcp server requires a name and command")
+		}
+		if strings.ContainsAny(server.Name, "/\\ \t\n") {
+			return fmt.Errorf("invalid mcp server name %q", server.Name)
+		}
+		if _, exists := seenMCP[server.Name]; exists {
+			return fmt.Errorf("duplicate mcp server name %q", server.Name)
+		}
+		seenMCP[server.Name] = struct{}{}
+	}
 	if c.TUI.StatusPosition != "top" && c.TUI.StatusPosition != "bottom" {
 		return errors.New("tui.status_position must be top or bottom")
 	}

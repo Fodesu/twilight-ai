@@ -38,6 +38,14 @@ type Options struct {
 	ProviderCacheID string
 	ModelID         string
 	ContextWindow   int
+	MCPServers      []MCPServer
+}
+
+type MCPServer struct {
+	Name    string
+	Command string
+	Args    []string
+	Env     map[string]string
 }
 
 type activation struct {
@@ -85,6 +93,21 @@ func (a *App) configure(dataDir string, options Options) error {
 	host.onComplete = a.completeBackgroundShell
 	a.tools = host
 	a.workspace = host.path
+	for _, server := range options.MCPServers {
+		mcpTools, clientSession, connectErr := connectMCPServer(a.ctx, server)
+		if connectErr != nil {
+			return fmt.Errorf("connect MCP server %q: %w", server.Name, connectErr)
+		}
+		a.mcpSessions = append(a.mcpSessions, clientSession)
+		tools = append(tools, mcpTools...)
+	}
+	if len(options.MCPServers) > 0 {
+		searchTool, searchErr := newMCPToolSearch(tools)
+		if searchErr != nil {
+			return searchErr
+		}
+		tools = append(tools, searchTool)
+	}
 	// One data directory belongs to one workspace. Frozen execution targets
 	// must continue to identify the same files after a daemon restart.
 	workspaceFile := filepath.Join(dataDir, "workspace")
@@ -147,7 +170,11 @@ func (a *App) configure(dataDir string, options Options) error {
 		if e != nil {
 			return e
 		}
-		p.Tools = append(p.Tools, preset.ToolContract{Ref: tool.Ref(), Definition: def, Policy: tool.ResponsePolicy(), Replay: tool.Replay(), Placement: tool.Placement()})
+		contract := preset.ToolContract{Ref: tool.Ref(), Definition: def, Policy: tool.ResponsePolicy(), Replay: tool.Replay(), Placement: tool.Placement()}
+		if _, discovered := tool.(*mcpExecutable); discovered {
+			contract.Exposure = preset.ToolExposureOnSearch
+		}
+		p.Tools = append(p.Tools, contract)
 	}
 	// Workspace instructions are frozen with each preset version.
 	if raw, e := host.root.ReadFile("AGENTS.md"); e == nil {
@@ -489,12 +516,19 @@ func (a *App) Close() error {
 	return a.closeErr
 }
 
-func (a *App) close() error {
+func (a *App) close() (closeErr error) {
 	// Synchronize with activation before waiting for the last actor.
 	a.mu.Lock()
 	a.cancel()
 	a.mu.Unlock()
 	a.wg.Wait()
+	defer func() {
+		for _, clientSession := range a.mcpSessions {
+			if err := clientSession.Close(); err != nil && closeErr == nil {
+				closeErr = err
+			}
+		}
+	}()
 	// Local effects have lifetimes independent of RPC and activation contexts.
 	// Cancel physical work before releasing process resources.
 	if a.worker != nil {

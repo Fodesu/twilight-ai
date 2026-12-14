@@ -81,6 +81,9 @@ func main() {
 		os.Exit(1)
 	}
 	options := localapp.Options{Workspace: c.Workspace, ContextWindow: c.ContextWindow}
+	for _, server := range c.MCPServers {
+		options.MCPServers = append(options.MCPServers, localapp.MCPServer{Name: server.Name, Command: server.Command, Args: server.Args, Env: server.Env})
+	}
 	if model != nil {
 		options.Model = model
 		options.ProviderCacheID = localapp.ProviderCacheIdentity(c, key)

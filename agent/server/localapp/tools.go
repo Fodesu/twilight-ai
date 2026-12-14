@@ -122,7 +122,7 @@ func (t *codingTool) Execute(ctx context.Context, req local.ToolExecutionRequest
 		if err != nil {
 			return toolFailure(err)
 		}
-		if mode.denies(t.Ref()) {
+		if mode.denies(t.ResponsePolicy()) {
 			return toolFailure(errors.New("read-only mode blocks this tool"))
 		}
 	}
