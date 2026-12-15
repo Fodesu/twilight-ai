@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package twilight.agent.machine.v1;
+
+option go_package = "github.com/felinics/twilight/agent/gen/twilight/agent/machine/v1;machinev1";
+
+import "twilight/agent/common/v1/common.proto";
+
+message GetSessionRequest {
+  string session_id = 1;
+}
+
+message SessionView {
+  string session_id = 1;
+  uint64 generation = 2;
+  twilight.agent.common.v1.SessionStatus status = 3;
+  repeated string active_turn_ids = 4;
+}
+
+message GetCommandStatusRequest {
+  string session_id = 1;
+  string command_id = 2;
+}
+
+message CommandView {
+  twilight.agent.common.v1.CommandKey key = 1;
+  twilight.agent.common.v1.CommandStatus status = 2;
+  twilight.agent.common.v1.EffectKey effect = 3;
+  twilight.agent.common.v1.EffectOutcome effect_outcome = 4;
+  twilight.agent.common.v1.ApprovalStatus approval_status = 5;
+  string approval_id = 6;
+}
+
+message GetEventsRequest {
+  string session_id = 1;
+  uint64 after_sequence = 2;
+  uint32 limit = 3;
+}
+
+enum EventType {
+  EVENT_TYPE_UNSPECIFIED = 0;
+  EVENT_TYPE_SESSION_STARTED = 1;
+  EVENT_TYPE_SESSION_STOPPED = 2;
+  EVENT_TYPE_SESSION_RESUMED = 3;
+  EVENT_TYPE_COMMAND_ACCEPTED = 4;
+  EVENT_TYPE_TURN_STARTED = 5;
+  EVENT_TYPE_EFFECT_ACCEPTED = 6;
+  EVENT_TYPE_EFFECT_SETTLED = 7;
+  EVENT_TYPE_APPROVAL_REQUESTED = 8;
+  EVENT_TYPE_APPROVAL_RESOLVED = 9;
+  EVENT_TYPE_TURN_COMPLETED = 10;
+}
+
+message DomainEvent {
+  string event_id = 1;
+  string session_id = 2;
+  uint64 sequence = 3;
+  uint64 generation = 4;
+  string command_id = 5;
+  string turn_id = 6;
+  string effect_id = 7;
+  EventType type = 8;
+  twilight.agent.common.v1.EffectOutcome effect_outcome = 9;
+  twilight.agent.common.v1.ApprovalStatus approval_status = 10;
+  int64 occurred_at_unix_milli = 11;
+}
+
+message EventPage {
+  repeated DomainEvent events = 1;
+  uint64 next_sequence = 2;
+  bool has_more = 3;
+  uint64 session_generation = 4;
+}
+
+// Query results are projections and may lag behind command receipts. Sequence
+// is scoped to one Session and increases monotonically without gaps.
+service AgentQueryService {
+  rpc GetSession(GetSessionRequest) returns (SessionView);
+  rpc GetCommandStatus(GetCommandStatusRequest) returns (CommandView);
+  rpc GetEvents(GetEventsRequest) returns (EventPage);
+}

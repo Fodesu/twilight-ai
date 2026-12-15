@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package twilight.agent.common.v1;
+
+option go_package = "github.com/felinics/twilight/agent/gen/twilight/agent/common/v1;commonv1";
+
+enum SessionStatus {
+  SESSION_STATUS_UNSPECIFIED = 0;
+  SESSION_STATUS_RUNNING = 1;
+  SESSION_STATUS_STOPPED = 2;
+}
+
+enum CommandStatus {
+  COMMAND_STATUS_UNSPECIFIED = 0;
+  COMMAND_STATUS_ACCEPTED = 1;
+  COMMAND_STATUS_ACTIVE = 2;
+  COMMAND_STATUS_CANCELLING = 3;
+  COMMAND_STATUS_SUCCEEDED = 4;
+  COMMAND_STATUS_FAILED = 5;
+  COMMAND_STATUS_CANCELLED = 6;
+}
+
+enum ApprovalStatus {
+  APPROVAL_STATUS_UNSPECIFIED = 0;
+  APPROVAL_STATUS_PENDING = 1;
+  APPROVAL_STATUS_APPROVED = 2;
+  APPROVAL_STATUS_REJECTED = 3;
+  APPROVAL_STATUS_WITHDRAWN = 4;
+}
+
+enum EffectOutcome {
+  EFFECT_OUTCOME_UNSPECIFIED = 0;
+  EFFECT_OUTCOME_SUCCEEDED = 1;
+  EFFECT_OUTCOME_FAILED = 2;
+  EFFECT_OUTCOME_CANCELLED = 3;
+  EFFECT_OUTCOME_UNKNOWN = 4;
+  EFFECT_OUTCOME_ABORTED = 5;
+  EFFECT_OUTCOME_REJECTED = 6;
+}
+
+message CommandKey {
+  string session_id = 1;
+  string command_id = 2;
+  string turn_id = 3;
+  uint64 generation = 4;
+}
+
+message EffectKey {
+  string session_id = 1;
+  string turn_id = 2;
+  string effect_id = 3;
+  uint64 generation = 4;
+}
+
+message SessionReceipt {
+  string request_id = 1;
+  string session_id = 2;
+  uint64 generation = 3;
+  SessionStatus status = 4;
+}
+
+message CommandReceipt {
+  string request_id = 1;
+  CommandKey key = 2;
+  CommandStatus status = 3;
+}
+
+message ApprovalReceipt {
+  string approval_id = 1;
+  CommandKey key = 2;
+  ApprovalStatus status = 3;
+}

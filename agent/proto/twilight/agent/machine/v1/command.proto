@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package twilight.agent.machine.v1;
+
+option go_package = "github.com/felinics/twilight/agent/gen/twilight/agent/machine/v1;machinev1";
+
+import "twilight/agent/common/v1/common.proto";
+
+message StartSessionRequest {
+  string session_id = 1;
+  string request_id = 2;
+}
+
+message StopSessionRequest {
+  string session_id = 1;
+  uint64 expected_generation = 2;
+  string request_id = 3;
+}
+
+message ResumeSessionRequest {
+  string session_id = 1;
+  uint64 expected_generation = 2;
+  string request_id = 3;
+}
+
+message SubmitCommandRequest {
+  string session_id = 1;
+  string command_id = 2;
+  string turn_id = 3;
+  uint64 generation = 4;
+  string text = 5;
+}
+
+message CancelTurnRequest {
+  string session_id = 1;
+  string turn_id = 2;
+  uint64 generation = 3;
+  string request_id = 4;
+}
+
+enum ApprovalDecision {
+  APPROVAL_DECISION_UNSPECIFIED = 0;
+  APPROVAL_DECISION_APPROVE = 1;
+  APPROVAL_DECISION_REJECT = 2;
+}
+
+message RespondApprovalRequest {
+  string session_id = 1;
+  string turn_id = 2;
+  string approval_id = 3;
+  uint64 generation = 4;
+  ApprovalDecision decision = 5;
+}
+
+// Commands are accepted asynchronously. A receipt confirms durable acceptance,
+// not physical completion. Repeated request IDs return the original receipt.
+service AgentMachineCommandService {
+  rpc StartSession(StartSessionRequest) returns (twilight.agent.common.v1.SessionReceipt);
+  rpc SubmitCommand(SubmitCommandRequest) returns (twilight.agent.common.v1.CommandReceipt);
+  rpc CancelTurn(CancelTurnRequest) returns (twilight.agent.common.v1.CommandReceipt);
+  rpc StopSession(StopSessionRequest) returns (twilight.agent.common.v1.SessionReceipt);
+  rpc ResumeSession(ResumeSessionRequest) returns (twilight.agent.common.v1.SessionReceipt);
+  rpc RespondApproval(RespondApprovalRequest) returns (twilight.agent.common.v1.ApprovalReceipt);
+}

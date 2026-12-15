@@ -1,0 +1,145 @@
+syntax = "proto3";
+
+package twilight.agent.effect.v1;
+
+option go_package = "github.com/felinics/twilight/agent/gen/twilight/agent/effect/v1;effectv1";
+
+import "twilight/agent/common/v1/common.proto";
+
+enum AssignmentKind {
+  ASSIGNMENT_KIND_UNSPECIFIED = 0;
+  ASSIGNMENT_KIND_MODEL = 1;
+  ASSIGNMENT_KIND_TOOL = 2;
+}
+
+enum ReplayPolicy {
+  REPLAY_POLICY_UNSPECIFIED = 0;
+  REPLAY_POLICY_ALLOWED = 1;
+  REPLAY_POLICY_FORBIDDEN = 2;
+  REPLAY_POLICY_UNKNOWN = 3;
+}
+
+enum ResponsePolicy {
+  RESPONSE_POLICY_UNSPECIFIED = 0;
+  RESPONSE_POLICY_DIRECT_EXECUTION = 1;
+  RESPONSE_POLICY_APPROVAL_REQUIRED = 2;
+}
+
+enum ToolPlacement {
+  TOOL_PLACEMENT_UNSPECIFIED = 0;
+  TOOL_PLACEMENT_PROCESS = 1;
+  TOOL_PLACEMENT_WORKSPACE = 2;
+}
+
+message TargetRef {
+  string kind = 1;
+  string id = 2;
+}
+
+message Assignment {
+  twilight.agent.common.v1.EffectKey key = 1;
+  AssignmentKind kind = 2;
+  string model_ref = 3;
+  string tool_ref = 4;
+  bytes canonical_payload = 5;
+  string payload_digest = 6;
+  ReplayPolicy replay_policy = 7;
+  ResponsePolicy response_policy = 8;
+  ToolPlacement placement = 9;
+  TargetRef target = 10;
+}
+
+enum ExecutionState {
+  EXECUTION_STATE_UNSPECIFIED = 0;
+  EXECUTION_STATE_MISSING = 1;
+  EXECUTION_STATE_ACCEPTED = 2;
+  EXECUTION_STATE_SETTLED = 3;
+  EXECUTION_STATE_ABORTED = 4;
+}
+
+enum AttachmentState {
+  ATTACHMENT_STATE_UNSPECIFIED = 0;
+  ATTACHMENT_STATE_ACTIVE = 1;
+  ATTACHMENT_STATE_TERMINAL = 2;
+  ATTACHMENT_STATE_ORPHANED = 3;
+  ATTACHMENT_STATE_MISSING = 4;
+  ATTACHMENT_STATE_ABORTED = 5;
+}
+
+message Outcome {
+  twilight.agent.common.v1.EffectKey key = 1;
+  twilight.agent.common.v1.EffectOutcome result = 2;
+  bytes payload = 3;
+  string failure_code = 4;
+  string failure_message = 5;
+  bool retryable = 6;
+}
+
+message ExecutionView {
+  twilight.agent.common.v1.EffectKey key = 1;
+  ExecutionState state = 2;
+  AttachmentState attachment = 3;
+  uint64 lease_token = 4;
+  uint32 attempts = 5;
+  bool cancel_requested = 6;
+  Outcome outcome = 7;
+}
+
+message ValidateRequest {
+  Assignment assignment = 1;
+}
+
+message ValidateResponse {
+  bool valid = 1;
+  string failure_message = 2;
+}
+
+message DispatchRequest {
+  Assignment assignment = 1;
+}
+
+message EffectRequest {
+  twilight.agent.common.v1.EffectKey key = 1;
+}
+
+message SettlementsRequest {
+  string epoch = 1;
+  uint64 after_sequence = 2;
+}
+
+message Settlement {
+  twilight.agent.common.v1.EffectKey key = 1;
+  string epoch = 2;
+  uint64 sequence = 3;
+}
+
+message ProgressRequest {
+  twilight.agent.common.v1.EffectKey key = 1;
+  uint64 after_sequence = 2;
+}
+
+message ProgressFrame {
+  twilight.agent.common.v1.EffectKey key = 1;
+  string kind = 2;
+  uint64 sequence = 3;
+  uint64 generation = 4;
+  bytes payload = 5;
+}
+
+// Dispatch and Abort contend atomically for the initial execution record.
+// Duplicate Dispatch returns the current view without creating another effect.
+// Cancel forbids new attempts. Settled and Aborted outcomes are stable.
+service EffectExecutorService {
+  rpc Validate(ValidateRequest) returns (ValidateResponse);
+  rpc Dispatch(DispatchRequest) returns (ExecutionView);
+  rpc Abort(EffectRequest) returns (ExecutionView);
+  rpc Cancel(EffectRequest) returns (ExecutionView);
+  rpc Attach(EffectRequest) returns (ExecutionView);
+  rpc GetStatus(EffectRequest) returns (ExecutionView);
+  rpc GetOutcome(EffectRequest) returns (Outcome);
+  // Settlement notices contain no outcome. Readers fetch GetOutcome after a
+  // notice and recover a lost cursor by rescanning pending effects.
+  rpc Settlements(SettlementsRequest) returns (stream Settlement);
+  // Progress is transient and lossy. It is never required for recovery.
+  rpc Progress(ProgressRequest) returns (stream ProgressFrame);
+}
