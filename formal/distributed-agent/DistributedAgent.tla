@@ -12,9 +12,13 @@ wake hints only; scanning can start a machine without them. The machine reads
 the durable command order, requests an effect, waits for a stable outcome and
 then appends the domain event. Query projection replays that event log.
 
-Stop fences the machine generation, aborts unaccepted effects and requests
-cancellation of accepted effects. Cancel applies the same rules per command.
-The global baseline allows one fault across publishing, machines and projection.
+StopSession fences the machine generation, aborts unaccepted effects and
+requests cancellation of accepted effects. CancelTurn applies the same rules
+only to its target command. ResumeSession explicitly opens a new generation;
+Submit requires a running Session. TerminateMachine stops only the process and
+preserves effect state. Crashes and operational termination share a finite stop
+budget. The global baseline allows one fault across publishing, machine stops
+and projection.
 ***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -23,7 +27,7 @@ CONSTANTS
     Commands,
     MaxGeneration,
     MaxPublisherFailures,
-    MaxMachineFailures,
+    MaxMachineStops,
     MaxProjectionFailures
 
 VARIABLES
@@ -31,12 +35,12 @@ VARIABLES
     desired, generation, commandGen, activeGen, current, cancelled,
     effectState, effectOutcome, effectGen, cancelRequested,
     eventLog, cursor, projected,
-    publisherFailures, machineFailures, projectionFailures
+    publisherFailures, machineStops, projectionFailures
 
 vars == <<commandState, acceptedSeq, outboxState, desired, generation,
           commandGen, activeGen, current, cancelled, effectState,
           effectOutcome, effectGen, cancelRequested, eventLog, cursor, projected,
-          publisherFailures, machineFailures, projectionFailures>>
+          publisherFailures, machineStops, projectionFailures>>
 
 NoID == 0
 NoOutcome == "None"
@@ -45,7 +49,7 @@ Range(s) == {s[i] : i \in DOMAIN s}
 PendingSeq == SelectSeq(acceptedSeq, LAMBDA c : commandState[c] = "Accepted")
 ActiveCurrent == {m \in Machines : activeGen[m] = generation /\ activeGen[m] # 0}
 AllStopped == \A m \in Machines : activeGen[m] = 0
-FailureBudget == publisherFailures + machineFailures + projectionFailures <= 1
+FailureBudget == publisherFailures + machineStops + projectionFailures <= 1
 
 Init ==
     /\ commandState = [c \in Commands |-> "New"]
@@ -65,23 +69,32 @@ Init ==
     /\ cursor = 0
     /\ projected = <<>>
     /\ publisherFailures = 0
-    /\ machineFailures = 0
+    /\ machineStops = 0
     /\ projectionFailures = 0
+
+ResumeSession ==
+    /\ desired = "Stopped"
+    /\ generation < MaxGeneration
+    /\ desired' = "Running"
+    /\ generation' = generation + 1
+    /\ UNCHANGED <<commandState, acceptedSeq, outboxState, commandGen, activeGen,
+                   current, cancelled, effectState, effectOutcome, effectGen,
+                   cancelRequested, eventLog, cursor, projected, publisherFailures,
+                   machineStops, projectionFailures>>
+
+StartSession == ResumeSession
 
 Submit(c) ==
     /\ c \in Commands
     /\ commandState[c] = "New"
-    /\ desired = "Running" \/ generation < MaxGeneration
-    /\ LET g == IF desired = "Stopped" THEN generation + 1 ELSE generation IN
-        /\ commandState' = [commandState EXCEPT ![c] = "Accepted"]
-        /\ acceptedSeq' = Append(acceptedSeq, c)
-        /\ outboxState' = [outboxState EXCEPT ![c] = "Unsent"]
-        /\ desired' = "Running"
-        /\ generation' = g
-        /\ commandGen' = [commandGen EXCEPT ![c] = g]
-    /\ UNCHANGED <<activeGen, current, cancelled, effectState,
+    /\ desired = "Running"
+    /\ commandState' = [commandState EXCEPT ![c] = "Accepted"]
+    /\ acceptedSeq' = Append(acceptedSeq, c)
+    /\ outboxState' = [outboxState EXCEPT ![c] = "Unsent"]
+    /\ commandGen' = [commandGen EXCEPT ![c] = generation]
+    /\ UNCHANGED <<desired, generation, activeGen, current, cancelled, effectState,
                    effectOutcome, effectGen, cancelRequested, eventLog, cursor,
-                   projected, publisherFailures, machineFailures, projectionFailures>>
+                   projected, publisherFailures, machineStops, projectionFailures>>
 
 Publish(c) ==
     /\ outboxState[c] = "Unsent"
@@ -89,7 +102,7 @@ Publish(c) ==
     /\ UNCHANGED <<commandState, acceptedSeq, desired, generation, commandGen,
                    activeGen, current, cancelled, effectState, effectOutcome,
                    effectGen, cancelRequested, eventLog, cursor, projected,
-                   publisherFailures, machineFailures, projectionFailures>>
+                   publisherFailures, machineStops, projectionFailures>>
 
 MarkPublished(c) ==
     /\ outboxState[c] = "Sent"
@@ -97,7 +110,7 @@ MarkPublished(c) ==
     /\ UNCHANGED <<commandState, acceptedSeq, desired, generation,
                    commandGen, activeGen, current, cancelled, effectState,
                    effectOutcome, effectGen, cancelRequested, eventLog, cursor,
-                   projected, publisherFailures, machineFailures, projectionFailures>>
+                   projected, publisherFailures, machineStops, projectionFailures>>
 
 PublisherCrash(c) ==
     /\ outboxState[c] = "Sent"
@@ -107,7 +120,7 @@ PublisherCrash(c) ==
     /\ UNCHANGED <<commandState, acceptedSeq, desired, generation,
                    commandGen, activeGen, current, cancelled, effectState,
                    effectOutcome, effectGen, cancelRequested, eventLog, cursor,
-                   projected, machineFailures, projectionFailures>>
+                   projected, machineStops, projectionFailures>>
 
 Start(m) ==
     /\ m \in Machines
@@ -119,7 +132,7 @@ Start(m) ==
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, current, cancelled, effectState,
                    effectOutcome, effectGen, cancelRequested, eventLog, cursor,
-                   projected, publisherFailures, machineFailures, projectionFailures>>
+                   projected, publisherFailures, machineStops, projectionFailures>>
 
 Begin(m) ==
     /\ m \in Machines
@@ -130,7 +143,7 @@ Begin(m) ==
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, activeGen, cancelled, effectState,
                    effectOutcome, effectGen, cancelRequested, eventLog, cursor,
-                   projected, publisherFailures, machineFailures, projectionFailures>>
+                   projected, publisherFailures, machineStops, projectionFailures>>
 
 Dispatch(m) ==
     /\ m \in Machines
@@ -145,7 +158,7 @@ Dispatch(m) ==
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, activeGen, current, cancelled,
                    effectOutcome, cancelRequested, eventLog, cursor, projected,
-                   publisherFailures, machineFailures, projectionFailures>>
+                   publisherFailures, machineStops, projectionFailures>>
 
 DuplicateDispatch(c) ==
     /\ c \in Commands
@@ -161,12 +174,12 @@ Abort(c) ==
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, activeGen, current, cancelled,
                    effectGen, cancelRequested, eventLog, cursor, projected,
-                   publisherFailures, machineFailures, projectionFailures>>
+                   publisherFailures, machineStops, projectionFailures>>
 
-Cancel(c) ==
+CancelTurn(c) ==
     /\ c \in Commands
     /\ commandState[c] = "Accepted"
-    /\ effectState[c] \in {"Missing", "Accepted"}
+    /\ effectState[c] # "Aborted"
     /\ cancelled' = cancelled \cup {c}
     /\ effectState' = IF effectState[c] = "Missing"
                       THEN [effectState EXCEPT ![c] = "Aborted"] ELSE effectState
@@ -177,9 +190,9 @@ Cancel(c) ==
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, activeGen, current, effectGen,
                    eventLog, cursor, projected, publisherFailures,
-                   machineFailures, projectionFailures>>
+                   machineStops, projectionFailures>>
 
-Stop ==
+StopSession ==
     /\ desired = "Running"
     /\ generation < MaxGeneration
     /\ desired' = "Stopped"
@@ -194,7 +207,7 @@ Stop ==
         IF effectState[c] = "Accepted" THEN TRUE ELSE cancelRequested[c]]
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, commandGen,
                    activeGen, current, cancelled, effectGen, eventLog,
-                   cursor, projected, publisherFailures, machineFailures,
+                   cursor, projected, publisherFailures, machineStops,
                    projectionFailures>>
 
 SettleEffect(c, result) ==
@@ -207,7 +220,7 @@ SettleEffect(c, result) ==
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, activeGen, current, cancelled,
                    effectGen, cancelRequested, eventLog, cursor, projected,
-                   publisherFailures, machineFailures, projectionFailures>>
+                   publisherFailures, machineStops, projectionFailures>>
 
 Finish(m) ==
     /\ m \in Machines
@@ -221,15 +234,27 @@ Finish(m) ==
     /\ UNCHANGED <<acceptedSeq, outboxState, desired, generation,
                    commandGen, activeGen, cancelled, effectState,
                    effectOutcome, effectGen, cancelRequested, cursor, projected,
-                   publisherFailures, machineFailures, projectionFailures>>
+                   publisherFailures, machineStops, projectionFailures>>
 
 MachineCrash(m) ==
     /\ m \in Machines
     /\ activeGen[m] # 0
-    /\ machineFailures < MaxMachineFailures
+    /\ machineStops < MaxMachineStops
     /\ activeGen' = [activeGen EXCEPT ![m] = 0]
     /\ current' = [current EXCEPT ![m] = NoID]
-    /\ machineFailures' = machineFailures + 1
+    /\ machineStops' = machineStops + 1
+    /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
+                   generation, commandGen, cancelled, effectState,
+                   effectOutcome, effectGen, cancelRequested, eventLog, cursor,
+                   projected, publisherFailures, projectionFailures>>
+
+TerminateMachine(m) ==
+    /\ m \in Machines
+    /\ activeGen[m] # 0
+    /\ machineStops < MaxMachineStops
+    /\ activeGen' = [activeGen EXCEPT ![m] = 0]
+    /\ current' = [current EXCEPT ![m] = NoID]
+    /\ machineStops' = machineStops + 1
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, cancelled, effectState,
                    effectOutcome, effectGen, cancelRequested, eventLog, cursor,
@@ -244,7 +269,7 @@ StaleTerminate(m) ==
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, cancelled, effectState,
                    effectOutcome, effectGen, cancelRequested, eventLog, cursor,
-                   projected, publisherFailures, machineFailures, projectionFailures>>
+                   projected, publisherFailures, machineStops, projectionFailures>>
 
 IdleTerminate(m) ==
     /\ m \in Machines
@@ -256,7 +281,7 @@ IdleTerminate(m) ==
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, current, cancelled, effectState,
                    effectOutcome, effectGen, cancelRequested, eventLog, cursor,
-                   projected, publisherFailures, machineFailures, projectionFailures>>
+                   projected, publisherFailures, machineStops, projectionFailures>>
 
 ProjectNext ==
     /\ cursor < Len(eventLog)
@@ -265,7 +290,7 @@ ProjectNext ==
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, activeGen, current, cancelled,
                    effectState, effectOutcome, effectGen, cancelRequested,
-                   eventLog, publisherFailures, machineFailures, projectionFailures>>
+                   eventLog, publisherFailures, machineStops, projectionFailures>>
 
 ProjectionCrash ==
     /\ projectionFailures < MaxProjectionFailures
@@ -275,17 +300,21 @@ ProjectionCrash ==
     /\ UNCHANGED <<commandState, acceptedSeq, outboxState, desired,
                    generation, commandGen, activeGen, current, cancelled,
                    effectState, effectOutcome, effectGen, cancelRequested,
-                   eventLog, publisherFailures, machineFailures>>
+                   eventLog, publisherFailures, machineStops>>
+
+ClientDisconnect == UNCHANGED vars
 
 Next ==
     \/ \E c \in Commands :
         Submit(c) \/ Publish(c) \/ MarkPublished(c) \/ PublisherCrash(c)
-        \/ DuplicateDispatch(c) \/ Abort(c) \/ Cancel(c)
+        \/ DuplicateDispatch(c) \/ Abort(c) \/ CancelTurn(c)
         \/ \E result \in TerminalOutcome : SettleEffect(c, result)
-    \/ Stop
+    \/ ResumeSession
+    \/ StopSession
+    \/ ClientDisconnect
     \/ \E m \in Machines :
         Start(m) \/ Begin(m) \/ Dispatch(m)
-        \/ Finish(m) \/ MachineCrash(m) \/ StaleTerminate(m) \/ IdleTerminate(m)
+        \/ Finish(m) \/ MachineCrash(m) \/ TerminateMachine(m) \/ StaleTerminate(m) \/ IdleTerminate(m)
     \/ ProjectNext
     \/ ProjectionCrash
 
@@ -319,6 +348,8 @@ TypeInvariant ==
 
 SingleCurrentMachine == desired = "Running" => Cardinality(ActiveCurrent) <= 1
 StoppedHasNoCurrentMachine == desired = "Stopped" => ActiveCurrent = {}
+NoNewTurnWhileStopped ==
+    desired = "Stopped" => \A c \in Commands : commandGen[c] = 0 \/ commandGen[c] # generation
 
 AcceptedSequenceInvariant ==
     \A i, j \in DOMAIN acceptedSeq : acceptedSeq[i] = acceptedSeq[j] => i = j

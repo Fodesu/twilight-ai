@@ -15,15 +15,18 @@ Submit
   -> query projection advanced
 ```
 
-Stop fences the machine generation and prevents all unaccepted effects from
-starting. Accepted effects settle through the executor before the command can
-finish. Restart after Stop retires stale machines. A lost outbox wakeup can be
-replaced by a scan. Duplicate wakeups and Dispatch have no additional effect.
+StopSession fences the machine generation and prevents all unaccepted effects
+from starting. Accepted effects settle through the executor before the command
+can finish. ResumeSession explicitly creates a new generation and never revives
+a completed command. TerminateMachine stops a process without changing effect
+state. CancelTurn affects only its target command, including when its effect
+has settled but the command has not finished. Duplicate Dispatch has no effect.
 
 Checked safety obligations:
 
 - one current machine generation;
 - no effect dispatch for a stale or cancelled command;
+- no new command generation while the Session is Stopped;
 - command completion only after a stable effect outcome;
 - domain events in durable submission order;
 - query projection always a prefix of the domain-event log;
@@ -42,14 +45,16 @@ Sessions, sandbox recovery and performance. Weak fairness is used for internal
 publishers, schedulers, executors and projectors. Only cross-component interface
 states are included: executor leases, physical attempts, replay mechanics and
 duplicate broker delivery are checked by the component models. The baseline
-allows at most one failure across publishing, machines and projection.
+allows at most one failure across publishing, machine stops and projection.
+Crashes and operational TerminateMachine actions share the same finite stop
+budget, encoding eventual process stability.
 
 ## Baseline result
 
-Checked on 2026-12-14 with two commands, two machines, three generations and
-one total failure: 758,558 distinct states, maximum depth 26, with no safety or
-liveness violation. The final run used no symmetry reduction because TLC warns
-that symmetry can hide liveness violations. It completed in 7 minutes 23
+Checked on 2026-12-15 with two commands, two machines, three generations and
+one total failure: 2,307,560 distinct states, maximum depth 28, with no safety
+or liveness violation. The final run used no symmetry reduction because TLC
+warns that symmetry can hide liveness violations. It completed in 38 minutes 31
 seconds. Deadlock checking is disabled because bounded terminal states are
 expected. This is an exhaustive result for the finite model, not a proof for
 unbounded Sessions or an implementation.
