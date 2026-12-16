@@ -36,6 +36,9 @@ const (
 	EventType_EVENT_TYPE_APPROVAL_REQUESTED EventType = 8
 	EventType_EVENT_TYPE_APPROVAL_RESOLVED  EventType = 9
 	EventType_EVENT_TYPE_TURN_COMPLETED     EventType = 10
+	EventType_EVENT_TYPE_QUESTION_REQUESTED EventType = 11
+	EventType_EVENT_TYPE_QUESTION_RESOLVED  EventType = 12
+	EventType_EVENT_TYPE_QUESTION_EXPIRED   EventType = 13
 )
 
 // Enum value maps for EventType.
@@ -52,6 +55,9 @@ var (
 		8:  "EVENT_TYPE_APPROVAL_REQUESTED",
 		9:  "EVENT_TYPE_APPROVAL_RESOLVED",
 		10: "EVENT_TYPE_TURN_COMPLETED",
+		11: "EVENT_TYPE_QUESTION_REQUESTED",
+		12: "EVENT_TYPE_QUESTION_RESOLVED",
+		13: "EVENT_TYPE_QUESTION_EXPIRED",
 	}
 	EventType_value = map[string]int32{
 		"EVENT_TYPE_UNSPECIFIED":        0,
@@ -65,6 +71,9 @@ var (
 		"EVENT_TYPE_APPROVAL_REQUESTED": 8,
 		"EVENT_TYPE_APPROVAL_RESOLVED":  9,
 		"EVENT_TYPE_TURN_COMPLETED":     10,
+		"EVENT_TYPE_QUESTION_REQUESTED": 11,
+		"EVENT_TYPE_QUESTION_RESOLVED":  12,
+		"EVENT_TYPE_QUESTION_EXPIRED":   13,
 	}
 )
 
@@ -416,6 +425,8 @@ type DomainEvent struct {
 	EffectOutcome       v1.EffectOutcome       `protobuf:"varint,9,opt,name=effect_outcome,json=effectOutcome,proto3,enum=twilight.agent.common.v1.EffectOutcome" json:"effect_outcome,omitempty"`
 	ApprovalStatus      v1.ApprovalStatus      `protobuf:"varint,10,opt,name=approval_status,json=approvalStatus,proto3,enum=twilight.agent.common.v1.ApprovalStatus" json:"approval_status,omitempty"`
 	OccurredAtUnixMilli int64                  `protobuf:"varint,11,opt,name=occurred_at_unix_milli,json=occurredAtUnixMilli,proto3" json:"occurred_at_unix_milli,omitempty"`
+	ApprovalId          string                 `protobuf:"bytes,12,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
+	Payload             []byte                 `protobuf:"bytes,13,opt,name=payload,proto3" json:"payload,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -527,6 +538,20 @@ func (x *DomainEvent) GetOccurredAtUnixMilli() int64 {
 	return 0
 }
 
+func (x *DomainEvent) GetApprovalId() string {
+	if x != nil {
+		return x.ApprovalId
+	}
+	return ""
+}
+
+func (x *DomainEvent) GetPayload() []byte {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
 type EventPage struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Events            []*DomainEvent         `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
@@ -595,6 +620,162 @@ func (x *EventPage) GetSessionGeneration() uint64 {
 	return 0
 }
 
+type GetWaitRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	WaitId        string                 `protobuf:"bytes,2,opt,name=wait_id,json=waitId,proto3" json:"wait_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWaitRequest) Reset() {
+	*x = GetWaitRequest{}
+	mi := &file_twilight_agent_machine_v1_query_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWaitRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWaitRequest) ProtoMessage() {}
+
+func (x *GetWaitRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_twilight_agent_machine_v1_query_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWaitRequest.ProtoReflect.Descriptor instead.
+func (*GetWaitRequest) Descriptor() ([]byte, []int) {
+	return file_twilight_agent_machine_v1_query_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GetWaitRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *GetWaitRequest) GetWaitId() string {
+	if x != nil {
+		return x.WaitId
+	}
+	return ""
+}
+
+type ListPendingWaitsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Limit         uint32                 `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPendingWaitsRequest) Reset() {
+	*x = ListPendingWaitsRequest{}
+	mi := &file_twilight_agent_machine_v1_query_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPendingWaitsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPendingWaitsRequest) ProtoMessage() {}
+
+func (x *ListPendingWaitsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_twilight_agent_machine_v1_query_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPendingWaitsRequest.ProtoReflect.Descriptor instead.
+func (*ListPendingWaitsRequest) Descriptor() ([]byte, []int) {
+	return file_twilight_agent_machine_v1_query_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ListPendingWaitsRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ListPendingWaitsRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type WaitPage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Waits         []*v1.WaitReceipt      `protobuf:"bytes,1,rep,name=waits,proto3" json:"waits,omitempty"`
+	HasMore       bool                   `protobuf:"varint,2,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WaitPage) Reset() {
+	*x = WaitPage{}
+	mi := &file_twilight_agent_machine_v1_query_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaitPage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaitPage) ProtoMessage() {}
+
+func (x *WaitPage) ProtoReflect() protoreflect.Message {
+	mi := &file_twilight_agent_machine_v1_query_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaitPage.ProtoReflect.Descriptor instead.
+func (*WaitPage) Descriptor() ([]byte, []int) {
+	return file_twilight_agent_machine_v1_query_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *WaitPage) GetWaits() []*v1.WaitReceipt {
+	if x != nil {
+		return x.Waits
+	}
+	return nil
+}
+
+func (x *WaitPage) GetHasMore() bool {
+	if x != nil {
+		return x.HasMore
+	}
+	return false
+}
+
 var File_twilight_agent_machine_v1_query_proto protoreflect.FileDescriptor
 
 const file_twilight_agent_machine_v1_query_proto_rawDesc = "" +
@@ -628,7 +809,7 @@ const file_twilight_agent_machine_v1_query_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12%\n" +
 	"\x0eafter_sequence\x18\x02 \x01(\x04R\rafterSequence\x12\x14\n" +
-	"\x05limit\x18\x03 \x01(\rR\x05limit\"\xea\x03\n" +
+	"\x05limit\x18\x03 \x01(\rR\x05limit\"\xa5\x04\n" +
 	"\vDomainEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -645,12 +826,26 @@ const file_twilight_agent_machine_v1_query_proto_rawDesc = "" +
 	"\x0eeffect_outcome\x18\t \x01(\x0e2'.twilight.agent.common.v1.EffectOutcomeR\reffectOutcome\x12Q\n" +
 	"\x0fapproval_status\x18\n" +
 	" \x01(\x0e2(.twilight.agent.common.v1.ApprovalStatusR\x0eapprovalStatus\x123\n" +
-	"\x16occurred_at_unix_milli\x18\v \x01(\x03R\x13occurredAtUnixMilli\"\xba\x01\n" +
+	"\x16occurred_at_unix_milli\x18\v \x01(\x03R\x13occurredAtUnixMilli\x12\x1f\n" +
+	"\vapproval_id\x18\f \x01(\tR\n" +
+	"approvalId\x12\x18\n" +
+	"\apayload\x18\r \x01(\fR\apayload\"\xba\x01\n" +
 	"\tEventPage\x12>\n" +
 	"\x06events\x18\x01 \x03(\v2&.twilight.agent.machine.v1.DomainEventR\x06events\x12#\n" +
 	"\rnext_sequence\x18\x02 \x01(\x04R\fnextSequence\x12\x19\n" +
 	"\bhas_more\x18\x03 \x01(\bR\ahasMore\x12-\n" +
-	"\x12session_generation\x18\x04 \x01(\x04R\x11sessionGeneration*\xe8\x02\n" +
+	"\x12session_generation\x18\x04 \x01(\x04R\x11sessionGeneration\"H\n" +
+	"\x0eGetWaitRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
+	"\await_id\x18\x02 \x01(\tR\x06waitId\"N\n" +
+	"\x17ListPendingWaitsRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\rR\x05limit\"b\n" +
+	"\bWaitPage\x12;\n" +
+	"\x05waits\x18\x01 \x03(\v2%.twilight.agent.common.v1.WaitReceiptR\x05waits\x12\x19\n" +
+	"\bhas_more\x18\x02 \x01(\bR\ahasMore*\xce\x03\n" +
 	"\tEventType\x12\x1a\n" +
 	"\x16EVENT_TYPE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aEVENT_TYPE_SESSION_STARTED\x10\x01\x12\x1e\n" +
@@ -663,12 +858,17 @@ const file_twilight_agent_machine_v1_query_proto_rawDesc = "" +
 	"\x1dEVENT_TYPE_APPROVAL_REQUESTED\x10\b\x12 \n" +
 	"\x1cEVENT_TYPE_APPROVAL_RESOLVED\x10\t\x12\x1d\n" +
 	"\x19EVENT_TYPE_TURN_COMPLETED\x10\n" +
-	"2\xc7\x02\n" +
+	"\x12!\n" +
+	"\x1dEVENT_TYPE_QUESTION_REQUESTED\x10\v\x12 \n" +
+	"\x1cEVENT_TYPE_QUESTION_RESOLVED\x10\f\x12\x1f\n" +
+	"\x1bEVENT_TYPE_QUESTION_EXPIRED\x10\r2\x91\x04\n" +
 	"\x11AgentQueryService\x12b\n" +
 	"\n" +
 	"GetSession\x12,.twilight.agent.machine.v1.GetSessionRequest\x1a&.twilight.agent.machine.v1.SessionView\x12n\n" +
 	"\x10GetCommandStatus\x122.twilight.agent.machine.v1.GetCommandStatusRequest\x1a&.twilight.agent.machine.v1.CommandView\x12^\n" +
-	"\tGetEvents\x12+.twilight.agent.machine.v1.GetEventsRequest\x1a$.twilight.agent.machine.v1.EventPageBLZJgithub.com/felinics/twilight/agent/gen/twilight/agent/machine/v1;machinev1b\x06proto3"
+	"\tGetEvents\x12+.twilight.agent.machine.v1.GetEventsRequest\x1a$.twilight.agent.machine.v1.EventPage\x12[\n" +
+	"\aGetWait\x12).twilight.agent.machine.v1.GetWaitRequest\x1a%.twilight.agent.common.v1.WaitReceipt\x12k\n" +
+	"\x10ListPendingWaits\x122.twilight.agent.machine.v1.ListPendingWaitsRequest\x1a#.twilight.agent.machine.v1.WaitPageBLZJgithub.com/felinics/twilight/agent/gen/twilight/agent/machine/v1;machinev1b\x06proto3"
 
 var (
 	file_twilight_agent_machine_v1_query_proto_rawDescOnce sync.Once
@@ -683,7 +883,7 @@ func file_twilight_agent_machine_v1_query_proto_rawDescGZIP() []byte {
 }
 
 var file_twilight_agent_machine_v1_query_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_twilight_agent_machine_v1_query_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_twilight_agent_machine_v1_query_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_twilight_agent_machine_v1_query_proto_goTypes = []any{
 	(EventType)(0),                  // 0: twilight.agent.machine.v1.EventType
 	(*GetSessionRequest)(nil),       // 1: twilight.agent.machine.v1.GetSessionRequest
@@ -693,35 +893,44 @@ var file_twilight_agent_machine_v1_query_proto_goTypes = []any{
 	(*GetEventsRequest)(nil),        // 5: twilight.agent.machine.v1.GetEventsRequest
 	(*DomainEvent)(nil),             // 6: twilight.agent.machine.v1.DomainEvent
 	(*EventPage)(nil),               // 7: twilight.agent.machine.v1.EventPage
-	(v1.SessionStatus)(0),           // 8: twilight.agent.common.v1.SessionStatus
-	(*v1.CommandKey)(nil),           // 9: twilight.agent.common.v1.CommandKey
-	(v1.CommandStatus)(0),           // 10: twilight.agent.common.v1.CommandStatus
-	(*v1.EffectKey)(nil),            // 11: twilight.agent.common.v1.EffectKey
-	(v1.EffectOutcome)(0),           // 12: twilight.agent.common.v1.EffectOutcome
-	(v1.ApprovalStatus)(0),          // 13: twilight.agent.common.v1.ApprovalStatus
+	(*GetWaitRequest)(nil),          // 8: twilight.agent.machine.v1.GetWaitRequest
+	(*ListPendingWaitsRequest)(nil), // 9: twilight.agent.machine.v1.ListPendingWaitsRequest
+	(*WaitPage)(nil),                // 10: twilight.agent.machine.v1.WaitPage
+	(v1.SessionStatus)(0),           // 11: twilight.agent.common.v1.SessionStatus
+	(*v1.CommandKey)(nil),           // 12: twilight.agent.common.v1.CommandKey
+	(v1.CommandStatus)(0),           // 13: twilight.agent.common.v1.CommandStatus
+	(*v1.EffectKey)(nil),            // 14: twilight.agent.common.v1.EffectKey
+	(v1.EffectOutcome)(0),           // 15: twilight.agent.common.v1.EffectOutcome
+	(v1.ApprovalStatus)(0),          // 16: twilight.agent.common.v1.ApprovalStatus
+	(*v1.WaitReceipt)(nil),          // 17: twilight.agent.common.v1.WaitReceipt
 }
 var file_twilight_agent_machine_v1_query_proto_depIdxs = []int32{
-	8,  // 0: twilight.agent.machine.v1.SessionView.status:type_name -> twilight.agent.common.v1.SessionStatus
-	9,  // 1: twilight.agent.machine.v1.CommandView.key:type_name -> twilight.agent.common.v1.CommandKey
-	10, // 2: twilight.agent.machine.v1.CommandView.status:type_name -> twilight.agent.common.v1.CommandStatus
-	11, // 3: twilight.agent.machine.v1.CommandView.effect:type_name -> twilight.agent.common.v1.EffectKey
-	12, // 4: twilight.agent.machine.v1.CommandView.effect_outcome:type_name -> twilight.agent.common.v1.EffectOutcome
-	13, // 5: twilight.agent.machine.v1.CommandView.approval_status:type_name -> twilight.agent.common.v1.ApprovalStatus
+	11, // 0: twilight.agent.machine.v1.SessionView.status:type_name -> twilight.agent.common.v1.SessionStatus
+	12, // 1: twilight.agent.machine.v1.CommandView.key:type_name -> twilight.agent.common.v1.CommandKey
+	13, // 2: twilight.agent.machine.v1.CommandView.status:type_name -> twilight.agent.common.v1.CommandStatus
+	14, // 3: twilight.agent.machine.v1.CommandView.effect:type_name -> twilight.agent.common.v1.EffectKey
+	15, // 4: twilight.agent.machine.v1.CommandView.effect_outcome:type_name -> twilight.agent.common.v1.EffectOutcome
+	16, // 5: twilight.agent.machine.v1.CommandView.approval_status:type_name -> twilight.agent.common.v1.ApprovalStatus
 	0,  // 6: twilight.agent.machine.v1.DomainEvent.type:type_name -> twilight.agent.machine.v1.EventType
-	12, // 7: twilight.agent.machine.v1.DomainEvent.effect_outcome:type_name -> twilight.agent.common.v1.EffectOutcome
-	13, // 8: twilight.agent.machine.v1.DomainEvent.approval_status:type_name -> twilight.agent.common.v1.ApprovalStatus
+	15, // 7: twilight.agent.machine.v1.DomainEvent.effect_outcome:type_name -> twilight.agent.common.v1.EffectOutcome
+	16, // 8: twilight.agent.machine.v1.DomainEvent.approval_status:type_name -> twilight.agent.common.v1.ApprovalStatus
 	6,  // 9: twilight.agent.machine.v1.EventPage.events:type_name -> twilight.agent.machine.v1.DomainEvent
-	1,  // 10: twilight.agent.machine.v1.AgentQueryService.GetSession:input_type -> twilight.agent.machine.v1.GetSessionRequest
-	3,  // 11: twilight.agent.machine.v1.AgentQueryService.GetCommandStatus:input_type -> twilight.agent.machine.v1.GetCommandStatusRequest
-	5,  // 12: twilight.agent.machine.v1.AgentQueryService.GetEvents:input_type -> twilight.agent.machine.v1.GetEventsRequest
-	2,  // 13: twilight.agent.machine.v1.AgentQueryService.GetSession:output_type -> twilight.agent.machine.v1.SessionView
-	4,  // 14: twilight.agent.machine.v1.AgentQueryService.GetCommandStatus:output_type -> twilight.agent.machine.v1.CommandView
-	7,  // 15: twilight.agent.machine.v1.AgentQueryService.GetEvents:output_type -> twilight.agent.machine.v1.EventPage
-	13, // [13:16] is the sub-list for method output_type
-	10, // [10:13] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	17, // 10: twilight.agent.machine.v1.WaitPage.waits:type_name -> twilight.agent.common.v1.WaitReceipt
+	1,  // 11: twilight.agent.machine.v1.AgentQueryService.GetSession:input_type -> twilight.agent.machine.v1.GetSessionRequest
+	3,  // 12: twilight.agent.machine.v1.AgentQueryService.GetCommandStatus:input_type -> twilight.agent.machine.v1.GetCommandStatusRequest
+	5,  // 13: twilight.agent.machine.v1.AgentQueryService.GetEvents:input_type -> twilight.agent.machine.v1.GetEventsRequest
+	8,  // 14: twilight.agent.machine.v1.AgentQueryService.GetWait:input_type -> twilight.agent.machine.v1.GetWaitRequest
+	9,  // 15: twilight.agent.machine.v1.AgentQueryService.ListPendingWaits:input_type -> twilight.agent.machine.v1.ListPendingWaitsRequest
+	2,  // 16: twilight.agent.machine.v1.AgentQueryService.GetSession:output_type -> twilight.agent.machine.v1.SessionView
+	4,  // 17: twilight.agent.machine.v1.AgentQueryService.GetCommandStatus:output_type -> twilight.agent.machine.v1.CommandView
+	7,  // 18: twilight.agent.machine.v1.AgentQueryService.GetEvents:output_type -> twilight.agent.machine.v1.EventPage
+	17, // 19: twilight.agent.machine.v1.AgentQueryService.GetWait:output_type -> twilight.agent.common.v1.WaitReceipt
+	10, // 20: twilight.agent.machine.v1.AgentQueryService.ListPendingWaits:output_type -> twilight.agent.machine.v1.WaitPage
+	16, // [16:21] is the sub-list for method output_type
+	11, // [11:16] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_twilight_agent_machine_v1_query_proto_init() }
@@ -735,7 +944,7 @@ func file_twilight_agent_machine_v1_query_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_twilight_agent_machine_v1_query_proto_rawDesc), len(file_twilight_agent_machine_v1_query_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   7,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

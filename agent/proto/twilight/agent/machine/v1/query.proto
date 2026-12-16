@@ -49,6 +49,9 @@ enum EventType {
   EVENT_TYPE_APPROVAL_REQUESTED = 8;
   EVENT_TYPE_APPROVAL_RESOLVED = 9;
   EVENT_TYPE_TURN_COMPLETED = 10;
+  EVENT_TYPE_QUESTION_REQUESTED = 11;
+  EVENT_TYPE_QUESTION_RESOLVED = 12;
+  EVENT_TYPE_QUESTION_EXPIRED = 13;
 }
 
 message DomainEvent {
@@ -63,6 +66,8 @@ message DomainEvent {
   twilight.agent.common.v1.EffectOutcome effect_outcome = 9;
   twilight.agent.common.v1.ApprovalStatus approval_status = 10;
   int64 occurred_at_unix_milli = 11;
+  string approval_id = 12;
+  bytes payload = 13;
 }
 
 message EventPage {
@@ -72,10 +77,27 @@ message EventPage {
   uint64 session_generation = 4;
 }
 
+message GetWaitRequest {
+  string session_id = 1;
+  string wait_id = 2;
+}
+
+message ListPendingWaitsRequest {
+  string session_id = 1;
+  uint32 limit = 2;
+}
+
+message WaitPage {
+  repeated twilight.agent.common.v1.WaitReceipt waits = 1;
+  bool has_more = 2;
+}
+
 // Query results are projections and may lag behind command receipts. Sequence
 // is scoped to one Session and increases monotonically without gaps.
 service AgentQueryService {
   rpc GetSession(GetSessionRequest) returns (SessionView);
   rpc GetCommandStatus(GetCommandStatusRequest) returns (CommandView);
   rpc GetEvents(GetEventsRequest) returns (EventPage);
+  rpc GetWait(GetWaitRequest) returns (twilight.agent.common.v1.WaitReceipt);
+  rpc ListPendingWaits(ListPendingWaitsRequest) returns (WaitPage);
 }

@@ -189,6 +189,10 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (store.Session
 	return store.Session{ID: sessionID, Generation: uint64(row.Generation), Status: store.SessionStatus(row.Status)}, nil
 }
 
+func (s *Store) ListActiveTurnIDs(ctx context.Context, sessionID string) ([]string, error) {
+	return s.queries.ListActiveTurnIDs(ctx, sessionID)
+}
+
 func getCommand(ctx context.Context, tx dbtx, sessionID, commandID string, projected bool) (result store.Command, err error) {
 	result.Key.SessionID, result.Key.CommandID = sessionID, commandID
 	if projected {

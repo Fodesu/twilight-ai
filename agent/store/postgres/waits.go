@@ -86,7 +86,7 @@ func (s *Store) AnswerWait(ctx context.Context, key store.CommandKey, waitID str
 			return err
 		}
 		result = waitFromRow(existing)
-		result.Status, result.ResponsePayload = store.WaitAnswered, response
+		result.Status, result.ResponsePayload, result.ResolvedAt = store.WaitAnswered, response, time.Now()
 		return nil
 	})
 	return result, err
@@ -122,7 +122,7 @@ func (s *Store) RejectWait(ctx context.Context, key store.CommandKey, waitID str
 			return err
 		}
 		result = waitFromRow(existing)
-		result.Status = store.WaitRejected
+		result.Status, result.ResolvedAt = store.WaitRejected, time.Now()
 		return nil
 	})
 	return result, err
@@ -156,7 +156,7 @@ func (s *Store) ExpireWait(ctx context.Context, sessionID, waitID string) (resul
 			return err
 		}
 		result = waitFromRow(existing)
-		result.Status = store.WaitExpired
+		result.Status, result.ResolvedAt = store.WaitExpired, time.Now()
 		return nil
 	})
 	return result, err
@@ -202,7 +202,7 @@ func (s *Store) ListPendingWaits(ctx context.Context, limit int) ([]store.Wait, 
 	}
 	result := make([]store.Wait, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, store.Wait{ID: row.WaitID, SessionID: row.SessionID, TurnID: row.TurnID, Generation: uint64(row.Generation), Kind: store.WaitKind(row.Kind), Status: store.WaitStatus(row.Status), RequestPayload: row.RequestPayload, ResponsePayload: row.ResponsePayload, ExpiresAt: row.ExpiresAt.Time})
+		result = append(result, store.Wait{ID: row.WaitID, SessionID: row.SessionID, TurnID: row.TurnID, Generation: uint64(row.Generation), Kind: store.WaitKind(row.Kind), Status: store.WaitStatus(row.Status), RequestPayload: row.RequestPayload, ResponsePayload: row.ResponsePayload, ExpiresAt: row.ExpiresAt.Time, ResolvedAt: row.ResolvedAt.Time})
 	}
 	return result, nil
 }
@@ -217,7 +217,7 @@ func (s *Store) ListExpiredWaits(ctx context.Context, limit int) ([]store.Wait, 
 	}
 	result := make([]store.Wait, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, store.Wait{ID: row.WaitID, SessionID: row.SessionID, TurnID: row.TurnID, Generation: uint64(row.Generation), Kind: store.WaitKind(row.Kind), Status: store.WaitStatus(row.Status), RequestPayload: row.RequestPayload, ResponsePayload: row.ResponsePayload, ExpiresAt: row.ExpiresAt.Time})
+		result = append(result, store.Wait{ID: row.WaitID, SessionID: row.SessionID, TurnID: row.TurnID, Generation: uint64(row.Generation), Kind: store.WaitKind(row.Kind), Status: store.WaitStatus(row.Status), RequestPayload: row.RequestPayload, ResponsePayload: row.ResponsePayload, ExpiresAt: row.ExpiresAt.Time, ResolvedAt: row.ResolvedAt.Time})
 	}
 	return result, nil
 }
@@ -225,9 +225,9 @@ func (s *Store) ListExpiredWaits(ctx context.Context, limit int) ([]store.Wait, 
 func waitFromRow(value any) store.Wait {
 	switch row := value.(type) {
 	case gen.GetWaitRow:
-		return store.Wait{ID: row.WaitID, SessionID: row.SessionID, TurnID: row.TurnID, Generation: uint64(row.Generation), Kind: store.WaitKind(row.Kind), Status: store.WaitStatus(row.Status), RequestPayload: row.RequestPayload, ResponsePayload: row.ResponsePayload, ExpiresAt: row.ExpiresAt.Time}
+		return store.Wait{ID: row.WaitID, SessionID: row.SessionID, TurnID: row.TurnID, Generation: uint64(row.Generation), Kind: store.WaitKind(row.Kind), Status: store.WaitStatus(row.Status), RequestPayload: row.RequestPayload, ResponsePayload: row.ResponsePayload, ExpiresAt: row.ExpiresAt.Time, ResolvedAt: row.ResolvedAt.Time}
 	case gen.GetWaitForUpdateRow:
-		return store.Wait{ID: row.WaitID, SessionID: row.SessionID, TurnID: row.TurnID, Generation: uint64(row.Generation), Kind: store.WaitKind(row.Kind), Status: store.WaitStatus(row.Status), RequestPayload: row.RequestPayload, ResponsePayload: row.ResponsePayload, ExpiresAt: row.ExpiresAt.Time}
+		return store.Wait{ID: row.WaitID, SessionID: row.SessionID, TurnID: row.TurnID, Generation: uint64(row.Generation), Kind: store.WaitKind(row.Kind), Status: store.WaitStatus(row.Status), RequestPayload: row.RequestPayload, ResponsePayload: row.ResponsePayload, ExpiresAt: row.ExpiresAt.Time, ResolvedAt: row.ResolvedAt.Time}
 	default:
 		panic("unknown wait row type")
 	}

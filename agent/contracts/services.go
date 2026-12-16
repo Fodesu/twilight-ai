@@ -16,6 +16,9 @@ type AgentMachineCommandService interface {
 	StopSession(context.Context, *machinev1.StopSessionRequest) (*commonv1.SessionReceipt, error)
 	ResumeSession(context.Context, *machinev1.ResumeSessionRequest) (*commonv1.SessionReceipt, error)
 	RespondApproval(context.Context, *machinev1.RespondApprovalRequest) (*commonv1.ApprovalReceipt, error)
+	AskUser(context.Context, *machinev1.AskUserRequest) (*commonv1.WaitReceipt, error)
+	AnswerWait(context.Context, *machinev1.AnswerWaitRequest) (*commonv1.WaitReceipt, error)
+	RejectWait(context.Context, *machinev1.RejectWaitRequest) (*commonv1.WaitReceipt, error)
 }
 
 // AgentQueryService reads projected state by Session and event sequence.
@@ -23,6 +26,8 @@ type AgentQueryService interface {
 	GetSession(context.Context, *machinev1.GetSessionRequest) (*machinev1.SessionView, error)
 	GetCommandStatus(context.Context, *machinev1.GetCommandStatusRequest) (*machinev1.CommandView, error)
 	GetEvents(context.Context, *machinev1.GetEventsRequest) (*machinev1.EventPage, error)
+	GetWait(context.Context, *machinev1.GetWaitRequest) (*commonv1.WaitReceipt, error)
+	ListPendingWaits(context.Context, *machinev1.ListPendingWaitsRequest) (*machinev1.WaitPage, error)
 }
 
 // SettlementStream receives notices that outcomes are readable.

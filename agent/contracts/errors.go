@@ -10,6 +10,7 @@ var (
 	ErrInvalidArgument    = errors.New("contract: invalid argument")
 	ErrNotFound           = errors.New("contract: not found")
 	ErrConflict           = errors.New("contract: conflict")
+	ErrStateConflict      = errors.New("contract: state conflict")
 	ErrStaleGeneration    = errors.New("contract: stale generation")
 	ErrSessionStopped     = errors.New("contract: session stopped")
 	ErrApprovalClosed     = errors.New("contract: approval is no longer pending")
@@ -31,7 +32,7 @@ func ConnectCode(err error) connect.Code {
 		return connect.CodeNotFound
 	case errors.Is(err, ErrConflict):
 		return connect.CodeAlreadyExists
-	case errors.Is(err, ErrStaleGeneration), errors.Is(err, ErrSessionStopped), errors.Is(err, ErrApprovalClosed), errors.Is(err, ErrOutcomeNotReady), errors.Is(err, ErrOutcomeUnavailable):
+	case errors.Is(err, ErrStaleGeneration), errors.Is(err, ErrSessionStopped), errors.Is(err, ErrApprovalClosed), errors.Is(err, ErrOutcomeNotReady), errors.Is(err, ErrOutcomeUnavailable), errors.Is(err, ErrStateConflict):
 		return connect.CodeFailedPrecondition
 	case errors.Is(err, ErrDispatchRetryable):
 		return connect.CodeUnavailable

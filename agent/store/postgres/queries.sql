@@ -52,6 +52,9 @@ RETURNING approval_id,turn_id;
 INSERT INTO commands(session_id,command_id,turn_id,generation,status,body)
 VALUES ($1,$2,$3,$4,'accepted',$5) ON CONFLICT (session_id,command_id) DO NOTHING;
 
+-- name: ListActiveTurnIDs :many
+SELECT turn_id FROM commands WHERE session_id=$1 AND status IN ('accepted','active','cancelling') ORDER BY created_at,turn_id;
+
 -- name: GetCommandIdentity :one
 SELECT turn_id,body FROM commands WHERE session_id=$1 AND command_id=$2;
 
@@ -151,11 +154,11 @@ INSERT INTO waits(session_id,wait_id,turn_id,generation,kind,status,request_payl
 VALUES ($1,$2,$3,$4,$5,'pending',$6,$7) ON CONFLICT (session_id,wait_id) DO NOTHING;
 
 -- name: GetWaitForUpdate :one
-SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at FROM waits
+SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at,resolved_at FROM waits
 WHERE session_id=$1 AND wait_id=$2 FOR UPDATE;
 
 -- name: GetWait :one
-SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at FROM waits
+SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at,resolved_at FROM waits
 WHERE session_id=$1 AND wait_id=$2;
 
 -- name: UpdateWaitStatus :exec
@@ -173,11 +176,11 @@ WHERE session_id=$1 AND turn_id=$2 AND status='pending'
 RETURNING wait_id,turn_id,kind;
 
 -- name: PendingWaits :many
-SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at
+SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at,resolved_at
 FROM waits WHERE status='pending' ORDER BY created_at, session_id, wait_id LIMIT $1;
 
 -- name: ExpiredWaits :many
-SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at
+SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at,resolved_at
 FROM waits WHERE status='pending' AND expires_at IS NOT NULL AND expires_at<=now()
 ORDER BY expires_at, session_id, wait_id LIMIT $1;
 

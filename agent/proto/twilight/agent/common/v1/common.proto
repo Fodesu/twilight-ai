@@ -26,6 +26,8 @@ enum ApprovalStatus {
   APPROVAL_STATUS_APPROVED = 2;
   APPROVAL_STATUS_REJECTED = 3;
   APPROVAL_STATUS_WITHDRAWN = 4;
+  APPROVAL_STATUS_ANSWERED = 5;
+  APPROVAL_STATUS_EXPIRED = 6;
 }
 
 enum EffectOutcome {
@@ -36,6 +38,35 @@ enum EffectOutcome {
   EFFECT_OUTCOME_UNKNOWN = 4;
   EFFECT_OUTCOME_ABORTED = 5;
   EFFECT_OUTCOME_REJECTED = 6;
+  EFFECT_OUTCOME_ANSWERED = 7;
+}
+
+enum WaitKind {
+  WAIT_KIND_UNSPECIFIED = 0;
+  WAIT_KIND_APPROVAL = 1;
+  WAIT_KIND_QUESTION = 2;
+}
+
+enum WaitStatus {
+  WAIT_STATUS_UNSPECIFIED = 0;
+  WAIT_STATUS_PENDING = 1;
+  WAIT_STATUS_ANSWERED = 2;
+  WAIT_STATUS_REJECTED = 3;
+  WAIT_STATUS_WITHDRAWN = 4;
+  WAIT_STATUS_EXPIRED = 5;
+}
+
+message WaitReceipt {
+  string wait_id = 1;
+  string session_id = 2;
+  string turn_id = 3;
+  uint64 generation = 4;
+  WaitKind kind = 5;
+  WaitStatus status = 6;
+  bytes request_payload = 7;
+  bytes response_payload = 8;
+  int64 expires_at_unix_milli = 9;
+  int64 resolved_at_unix_milli = 10;
 }
 
 message CommandKey {

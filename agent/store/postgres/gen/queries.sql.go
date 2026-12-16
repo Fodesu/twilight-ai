@@ -166,7 +166,7 @@ func (q *Queries) DeleteCommandProjection(ctx context.Context, sessionID string)
 }
 
 const expiredWaits = `-- name: ExpiredWaits :many
-SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at
+SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at,resolved_at
 FROM waits WHERE status='pending' AND expires_at IS NOT NULL AND expires_at<=now()
 ORDER BY expires_at, session_id, wait_id LIMIT $1
 `
@@ -181,6 +181,7 @@ type ExpiredWaitsRow struct {
 	RequestPayload  []byte             `json:"request_payload"`
 	ResponsePayload []byte             `json:"response_payload"`
 	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	ResolvedAt      pgtype.Timestamptz `json:"resolved_at"`
 }
 
 func (q *Queries) ExpiredWaits(ctx context.Context, limit int32) ([]ExpiredWaitsRow, error) {
@@ -202,6 +203,7 @@ func (q *Queries) ExpiredWaits(ctx context.Context, limit int32) ([]ExpiredWaits
 			&i.RequestPayload,
 			&i.ResponsePayload,
 			&i.ExpiresAt,
+			&i.ResolvedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -766,7 +768,7 @@ func (q *Queries) GetSessionReceipt(ctx context.Context, arg GetSessionReceiptPa
 }
 
 const getWait = `-- name: GetWait :one
-SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at FROM waits
+SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at,resolved_at FROM waits
 WHERE session_id=$1 AND wait_id=$2
 `
 
@@ -785,6 +787,7 @@ type GetWaitRow struct {
 	RequestPayload  []byte             `json:"request_payload"`
 	ResponsePayload []byte             `json:"response_payload"`
 	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	ResolvedAt      pgtype.Timestamptz `json:"resolved_at"`
 }
 
 func (q *Queries) GetWait(ctx context.Context, arg GetWaitParams) (GetWaitRow, error) {
@@ -800,12 +803,13 @@ func (q *Queries) GetWait(ctx context.Context, arg GetWaitParams) (GetWaitRow, e
 		&i.RequestPayload,
 		&i.ResponsePayload,
 		&i.ExpiresAt,
+		&i.ResolvedAt,
 	)
 	return i, err
 }
 
 const getWaitForUpdate = `-- name: GetWaitForUpdate :one
-SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at FROM waits
+SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at,resolved_at FROM waits
 WHERE session_id=$1 AND wait_id=$2 FOR UPDATE
 `
 
@@ -824,6 +828,7 @@ type GetWaitForUpdateRow struct {
 	RequestPayload  []byte             `json:"request_payload"`
 	ResponsePayload []byte             `json:"response_payload"`
 	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	ResolvedAt      pgtype.Timestamptz `json:"resolved_at"`
 }
 
 func (q *Queries) GetWaitForUpdate(ctx context.Context, arg GetWaitForUpdateParams) (GetWaitForUpdateRow, error) {
@@ -839,6 +844,7 @@ func (q *Queries) GetWaitForUpdate(ctx context.Context, arg GetWaitForUpdatePara
 		&i.RequestPayload,
 		&i.ResponsePayload,
 		&i.ExpiresAt,
+		&i.ResolvedAt,
 	)
 	return i, err
 }
@@ -1115,6 +1121,30 @@ func (q *Queries) InsertWait(ctx context.Context, arg InsertWaitParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const listActiveTurnIDs = `-- name: ListActiveTurnIDs :many
+SELECT turn_id FROM commands WHERE session_id=$1 AND status IN ('accepted','active','cancelling') ORDER BY created_at,turn_id
+`
+
+func (q *Queries) ListActiveTurnIDs(ctx context.Context, sessionID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listActiveTurnIDs, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var turn_id string
+		if err := rows.Scan(&turn_id); err != nil {
+			return nil, err
+		}
+		items = append(items, turn_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const loseBackend = `-- name: LoseBackend :exec
 UPDATE effects SET backend='missing',updated_at=now()
 WHERE session_id=$1 AND effect_id=$2 AND state='accepted' AND backend<>'missing'
@@ -1212,7 +1242,7 @@ func (q *Queries) PendingOutbox(ctx context.Context, limit int32) ([]PendingOutb
 }
 
 const pendingWaits = `-- name: PendingWaits :many
-SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at
+SELECT session_id,wait_id,turn_id,generation,kind,status,request_payload,response_payload,expires_at,resolved_at
 FROM waits WHERE status='pending' ORDER BY created_at, session_id, wait_id LIMIT $1
 `
 
@@ -1226,6 +1256,7 @@ type PendingWaitsRow struct {
 	RequestPayload  []byte             `json:"request_payload"`
 	ResponsePayload []byte             `json:"response_payload"`
 	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	ResolvedAt      pgtype.Timestamptz `json:"resolved_at"`
 }
 
 func (q *Queries) PendingWaits(ctx context.Context, limit int32) ([]PendingWaitsRow, error) {
@@ -1247,6 +1278,7 @@ func (q *Queries) PendingWaits(ctx context.Context, limit int32) ([]PendingWaits
 			&i.RequestPayload,
 			&i.ResponsePayload,
 			&i.ExpiresAt,
+			&i.ResolvedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -35,7 +35,8 @@ message CancelTurnRequest {
   string session_id = 1;
   string turn_id = 2;
   uint64 generation = 3;
-  string request_id = 4;
+  string command_id = 4;
+  string request_id = 5;
 }
 
 enum ApprovalDecision {
@@ -48,8 +49,36 @@ message RespondApprovalRequest {
   string session_id = 1;
   string turn_id = 2;
   string approval_id = 3;
-  uint64 generation = 4;
-  ApprovalDecision decision = 5;
+  string command_id = 4;
+  uint64 generation = 5;
+  ApprovalDecision decision = 6;
+}
+
+message AskUserRequest {
+  string session_id = 1;
+  string turn_id = 2;
+  string wait_id = 3;
+  string command_id = 4;
+  uint64 generation = 5;
+  bytes request_payload = 6;
+  int64 expires_at_unix_milli = 7;
+}
+
+message AnswerWaitRequest {
+  string session_id = 1;
+  string turn_id = 2;
+  string wait_id = 3;
+  string command_id = 4;
+  uint64 generation = 5;
+  bytes response_payload = 6;
+}
+
+message RejectWaitRequest {
+  string session_id = 1;
+  string turn_id = 2;
+  string wait_id = 3;
+  string command_id = 4;
+  uint64 generation = 5;
 }
 
 // Commands are accepted asynchronously. A receipt confirms durable acceptance,
@@ -61,4 +90,7 @@ service AgentMachineCommandService {
   rpc StopSession(StopSessionRequest) returns (twilight.agent.common.v1.SessionReceipt);
   rpc ResumeSession(ResumeSessionRequest) returns (twilight.agent.common.v1.SessionReceipt);
   rpc RespondApproval(RespondApprovalRequest) returns (twilight.agent.common.v1.ApprovalReceipt);
+  rpc AskUser(AskUserRequest) returns (twilight.agent.common.v1.WaitReceipt);
+  rpc AnswerWait(AnswerWaitRequest) returns (twilight.agent.common.v1.WaitReceipt);
+  rpc RejectWait(RejectWaitRequest) returns (twilight.agent.common.v1.WaitReceipt);
 }

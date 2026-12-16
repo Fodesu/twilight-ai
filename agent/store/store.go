@@ -187,6 +187,7 @@ type Wait struct {
 	RequestPayload  []byte
 	ResponsePayload []byte
 	ExpiresAt       time.Time
+	ResolvedAt      time.Time
 }
 
 type Outcome struct {

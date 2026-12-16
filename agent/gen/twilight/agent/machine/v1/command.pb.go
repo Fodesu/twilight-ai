@@ -324,7 +324,8 @@ type CancelTurnRequest struct {
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	TurnId        string                 `protobuf:"bytes,2,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
 	Generation    uint64                 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
-	RequestId     string                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	CommandId     string                 `protobuf:"bytes,4,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
+	RequestId     string                 `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -380,6 +381,13 @@ func (x *CancelTurnRequest) GetGeneration() uint64 {
 	return 0
 }
 
+func (x *CancelTurnRequest) GetCommandId() string {
+	if x != nil {
+		return x.CommandId
+	}
+	return ""
+}
+
 func (x *CancelTurnRequest) GetRequestId() string {
 	if x != nil {
 		return x.RequestId
@@ -392,8 +400,9 @@ type RespondApprovalRequest struct {
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	TurnId        string                 `protobuf:"bytes,2,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
 	ApprovalId    string                 `protobuf:"bytes,3,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
-	Generation    uint64                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
-	Decision      ApprovalDecision       `protobuf:"varint,5,opt,name=decision,proto3,enum=twilight.agent.machine.v1.ApprovalDecision" json:"decision,omitempty"`
+	CommandId     string                 `protobuf:"bytes,4,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
+	Generation    uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
+	Decision      ApprovalDecision       `protobuf:"varint,6,opt,name=decision,proto3,enum=twilight.agent.machine.v1.ApprovalDecision" json:"decision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -449,6 +458,13 @@ func (x *RespondApprovalRequest) GetApprovalId() string {
 	return ""
 }
 
+func (x *RespondApprovalRequest) GetCommandId() string {
+	if x != nil {
+		return x.CommandId
+	}
+	return ""
+}
+
 func (x *RespondApprovalRequest) GetGeneration() uint64 {
 	if x != nil {
 		return x.Generation
@@ -461,6 +477,258 @@ func (x *RespondApprovalRequest) GetDecision() ApprovalDecision {
 		return x.Decision
 	}
 	return ApprovalDecision_APPROVAL_DECISION_UNSPECIFIED
+}
+
+type AskUserRequest struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	SessionId          string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	TurnId             string                 `protobuf:"bytes,2,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	WaitId             string                 `protobuf:"bytes,3,opt,name=wait_id,json=waitId,proto3" json:"wait_id,omitempty"`
+	CommandId          string                 `protobuf:"bytes,4,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
+	Generation         uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
+	RequestPayload     []byte                 `protobuf:"bytes,6,opt,name=request_payload,json=requestPayload,proto3" json:"request_payload,omitempty"`
+	ExpiresAtUnixMilli int64                  `protobuf:"varint,7,opt,name=expires_at_unix_milli,json=expiresAtUnixMilli,proto3" json:"expires_at_unix_milli,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *AskUserRequest) Reset() {
+	*x = AskUserRequest{}
+	mi := &file_twilight_agent_machine_v1_command_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AskUserRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AskUserRequest) ProtoMessage() {}
+
+func (x *AskUserRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_twilight_agent_machine_v1_command_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AskUserRequest.ProtoReflect.Descriptor instead.
+func (*AskUserRequest) Descriptor() ([]byte, []int) {
+	return file_twilight_agent_machine_v1_command_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *AskUserRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *AskUserRequest) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
+}
+
+func (x *AskUserRequest) GetWaitId() string {
+	if x != nil {
+		return x.WaitId
+	}
+	return ""
+}
+
+func (x *AskUserRequest) GetCommandId() string {
+	if x != nil {
+		return x.CommandId
+	}
+	return ""
+}
+
+func (x *AskUserRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *AskUserRequest) GetRequestPayload() []byte {
+	if x != nil {
+		return x.RequestPayload
+	}
+	return nil
+}
+
+func (x *AskUserRequest) GetExpiresAtUnixMilli() int64 {
+	if x != nil {
+		return x.ExpiresAtUnixMilli
+	}
+	return 0
+}
+
+type AnswerWaitRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	SessionId       string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	TurnId          string                 `protobuf:"bytes,2,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	WaitId          string                 `protobuf:"bytes,3,opt,name=wait_id,json=waitId,proto3" json:"wait_id,omitempty"`
+	CommandId       string                 `protobuf:"bytes,4,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
+	Generation      uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
+	ResponsePayload []byte                 `protobuf:"bytes,6,opt,name=response_payload,json=responsePayload,proto3" json:"response_payload,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *AnswerWaitRequest) Reset() {
+	*x = AnswerWaitRequest{}
+	mi := &file_twilight_agent_machine_v1_command_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnswerWaitRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnswerWaitRequest) ProtoMessage() {}
+
+func (x *AnswerWaitRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_twilight_agent_machine_v1_command_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnswerWaitRequest.ProtoReflect.Descriptor instead.
+func (*AnswerWaitRequest) Descriptor() ([]byte, []int) {
+	return file_twilight_agent_machine_v1_command_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *AnswerWaitRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *AnswerWaitRequest) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
+}
+
+func (x *AnswerWaitRequest) GetWaitId() string {
+	if x != nil {
+		return x.WaitId
+	}
+	return ""
+}
+
+func (x *AnswerWaitRequest) GetCommandId() string {
+	if x != nil {
+		return x.CommandId
+	}
+	return ""
+}
+
+func (x *AnswerWaitRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *AnswerWaitRequest) GetResponsePayload() []byte {
+	if x != nil {
+		return x.ResponsePayload
+	}
+	return nil
+}
+
+type RejectWaitRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	TurnId        string                 `protobuf:"bytes,2,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	WaitId        string                 `protobuf:"bytes,3,opt,name=wait_id,json=waitId,proto3" json:"wait_id,omitempty"`
+	CommandId     string                 `protobuf:"bytes,4,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
+	Generation    uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RejectWaitRequest) Reset() {
+	*x = RejectWaitRequest{}
+	mi := &file_twilight_agent_machine_v1_command_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RejectWaitRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RejectWaitRequest) ProtoMessage() {}
+
+func (x *RejectWaitRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_twilight_agent_machine_v1_command_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RejectWaitRequest.ProtoReflect.Descriptor instead.
+func (*RejectWaitRequest) Descriptor() ([]byte, []int) {
+	return file_twilight_agent_machine_v1_command_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *RejectWaitRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *RejectWaitRequest) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
+}
+
+func (x *RejectWaitRequest) GetWaitId() string {
+	if x != nil {
+		return x.WaitId
+	}
+	return ""
+}
+
+func (x *RejectWaitRequest) GetCommandId() string {
+	if x != nil {
+		return x.CommandId
+	}
+	return ""
+}
+
+func (x *RejectWaitRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
 }
 
 var File_twilight_agent_machine_v1_command_proto protoreflect.FileDescriptor
@@ -494,7 +762,7 @@ const file_twilight_agent_machine_v1_command_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\x04 \x01(\x04R\n" +
 	"generation\x12\x12\n" +
-	"\x04text\x18\x05 \x01(\tR\x04text\"\x8a\x01\n" +
+	"\x04text\x18\x05 \x01(\tR\x04text\"\xa9\x01\n" +
 	"\x11CancelTurnRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
@@ -503,21 +771,58 @@ const file_twilight_agent_machine_v1_command_proto_rawDesc = "" +
 	"generation\x18\x03 \x01(\x04R\n" +
 	"generation\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x04 \x01(\tR\trequestId\"\xda\x01\n" +
+	"command_id\x18\x04 \x01(\tR\tcommandId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\xf9\x01\n" +
 	"\x16RespondApprovalRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
 	"\aturn_id\x18\x02 \x01(\tR\x06turnId\x12\x1f\n" +
 	"\vapproval_id\x18\x03 \x01(\tR\n" +
-	"approvalId\x12\x1e\n" +
+	"approvalId\x12\x1d\n" +
 	"\n" +
-	"generation\x18\x04 \x01(\x04R\n" +
+	"command_id\x18\x04 \x01(\tR\tcommandId\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x05 \x01(\x04R\n" +
 	"generation\x12G\n" +
-	"\bdecision\x18\x05 \x01(\x0e2+.twilight.agent.machine.v1.ApprovalDecisionR\bdecision*r\n" +
+	"\bdecision\x18\x06 \x01(\x0e2+.twilight.agent.machine.v1.ApprovalDecisionR\bdecision\"\xfc\x01\n" +
+	"\x0eAskUserRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
+	"\aturn_id\x18\x02 \x01(\tR\x06turnId\x12\x17\n" +
+	"\await_id\x18\x03 \x01(\tR\x06waitId\x12\x1d\n" +
+	"\n" +
+	"command_id\x18\x04 \x01(\tR\tcommandId\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x05 \x01(\x04R\n" +
+	"generation\x12'\n" +
+	"\x0frequest_payload\x18\x06 \x01(\fR\x0erequestPayload\x121\n" +
+	"\x15expires_at_unix_milli\x18\a \x01(\x03R\x12expiresAtUnixMilli\"\xce\x01\n" +
+	"\x11AnswerWaitRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
+	"\aturn_id\x18\x02 \x01(\tR\x06turnId\x12\x17\n" +
+	"\await_id\x18\x03 \x01(\tR\x06waitId\x12\x1d\n" +
+	"\n" +
+	"command_id\x18\x04 \x01(\tR\tcommandId\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x05 \x01(\x04R\n" +
+	"generation\x12)\n" +
+	"\x10response_payload\x18\x06 \x01(\fR\x0fresponsePayload\"\xa3\x01\n" +
+	"\x11RejectWaitRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
+	"\aturn_id\x18\x02 \x01(\tR\x06turnId\x12\x17\n" +
+	"\await_id\x18\x03 \x01(\tR\x06waitId\x12\x1d\n" +
+	"\n" +
+	"command_id\x18\x04 \x01(\tR\tcommandId\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x05 \x01(\x04R\n" +
+	"generation*r\n" +
 	"\x10ApprovalDecision\x12!\n" +
 	"\x1dAPPROVAL_DECISION_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19APPROVAL_DECISION_APPROVE\x10\x01\x12\x1c\n" +
-	"\x18APPROVAL_DECISION_REJECT\x10\x022\x9d\x05\n" +
+	"\x18APPROVAL_DECISION_REJECT\x10\x022\xc0\a\n" +
 	"\x1aAgentMachineCommandService\x12h\n" +
 	"\fStartSession\x12..twilight.agent.machine.v1.StartSessionRequest\x1a(.twilight.agent.common.v1.SessionReceipt\x12j\n" +
 	"\rSubmitCommand\x12/.twilight.agent.machine.v1.SubmitCommandRequest\x1a(.twilight.agent.common.v1.CommandReceipt\x12d\n" +
@@ -525,7 +830,12 @@ const file_twilight_agent_machine_v1_command_proto_rawDesc = "" +
 	"CancelTurn\x12,.twilight.agent.machine.v1.CancelTurnRequest\x1a(.twilight.agent.common.v1.CommandReceipt\x12f\n" +
 	"\vStopSession\x12-.twilight.agent.machine.v1.StopSessionRequest\x1a(.twilight.agent.common.v1.SessionReceipt\x12j\n" +
 	"\rResumeSession\x12/.twilight.agent.machine.v1.ResumeSessionRequest\x1a(.twilight.agent.common.v1.SessionReceipt\x12o\n" +
-	"\x0fRespondApproval\x121.twilight.agent.machine.v1.RespondApprovalRequest\x1a).twilight.agent.common.v1.ApprovalReceiptBLZJgithub.com/felinics/twilight/agent/gen/twilight/agent/machine/v1;machinev1b\x06proto3"
+	"\x0fRespondApproval\x121.twilight.agent.machine.v1.RespondApprovalRequest\x1a).twilight.agent.common.v1.ApprovalReceipt\x12[\n" +
+	"\aAskUser\x12).twilight.agent.machine.v1.AskUserRequest\x1a%.twilight.agent.common.v1.WaitReceipt\x12a\n" +
+	"\n" +
+	"AnswerWait\x12,.twilight.agent.machine.v1.AnswerWaitRequest\x1a%.twilight.agent.common.v1.WaitReceipt\x12a\n" +
+	"\n" +
+	"RejectWait\x12,.twilight.agent.machine.v1.RejectWaitRequest\x1a%.twilight.agent.common.v1.WaitReceiptBLZJgithub.com/felinics/twilight/agent/gen/twilight/agent/machine/v1;machinev1b\x06proto3"
 
 var (
 	file_twilight_agent_machine_v1_command_proto_rawDescOnce sync.Once
@@ -540,7 +850,7 @@ func file_twilight_agent_machine_v1_command_proto_rawDescGZIP() []byte {
 }
 
 var file_twilight_agent_machine_v1_command_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_twilight_agent_machine_v1_command_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_twilight_agent_machine_v1_command_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_twilight_agent_machine_v1_command_proto_goTypes = []any{
 	(ApprovalDecision)(0),          // 0: twilight.agent.machine.v1.ApprovalDecision
 	(*StartSessionRequest)(nil),    // 1: twilight.agent.machine.v1.StartSessionRequest
@@ -549,29 +859,39 @@ var file_twilight_agent_machine_v1_command_proto_goTypes = []any{
 	(*SubmitCommandRequest)(nil),   // 4: twilight.agent.machine.v1.SubmitCommandRequest
 	(*CancelTurnRequest)(nil),      // 5: twilight.agent.machine.v1.CancelTurnRequest
 	(*RespondApprovalRequest)(nil), // 6: twilight.agent.machine.v1.RespondApprovalRequest
-	(*v1.SessionReceipt)(nil),      // 7: twilight.agent.common.v1.SessionReceipt
-	(*v1.CommandReceipt)(nil),      // 8: twilight.agent.common.v1.CommandReceipt
-	(*v1.ApprovalReceipt)(nil),     // 9: twilight.agent.common.v1.ApprovalReceipt
+	(*AskUserRequest)(nil),         // 7: twilight.agent.machine.v1.AskUserRequest
+	(*AnswerWaitRequest)(nil),      // 8: twilight.agent.machine.v1.AnswerWaitRequest
+	(*RejectWaitRequest)(nil),      // 9: twilight.agent.machine.v1.RejectWaitRequest
+	(*v1.SessionReceipt)(nil),      // 10: twilight.agent.common.v1.SessionReceipt
+	(*v1.CommandReceipt)(nil),      // 11: twilight.agent.common.v1.CommandReceipt
+	(*v1.ApprovalReceipt)(nil),     // 12: twilight.agent.common.v1.ApprovalReceipt
+	(*v1.WaitReceipt)(nil),         // 13: twilight.agent.common.v1.WaitReceipt
 }
 var file_twilight_agent_machine_v1_command_proto_depIdxs = []int32{
-	0, // 0: twilight.agent.machine.v1.RespondApprovalRequest.decision:type_name -> twilight.agent.machine.v1.ApprovalDecision
-	1, // 1: twilight.agent.machine.v1.AgentMachineCommandService.StartSession:input_type -> twilight.agent.machine.v1.StartSessionRequest
-	4, // 2: twilight.agent.machine.v1.AgentMachineCommandService.SubmitCommand:input_type -> twilight.agent.machine.v1.SubmitCommandRequest
-	5, // 3: twilight.agent.machine.v1.AgentMachineCommandService.CancelTurn:input_type -> twilight.agent.machine.v1.CancelTurnRequest
-	2, // 4: twilight.agent.machine.v1.AgentMachineCommandService.StopSession:input_type -> twilight.agent.machine.v1.StopSessionRequest
-	3, // 5: twilight.agent.machine.v1.AgentMachineCommandService.ResumeSession:input_type -> twilight.agent.machine.v1.ResumeSessionRequest
-	6, // 6: twilight.agent.machine.v1.AgentMachineCommandService.RespondApproval:input_type -> twilight.agent.machine.v1.RespondApprovalRequest
-	7, // 7: twilight.agent.machine.v1.AgentMachineCommandService.StartSession:output_type -> twilight.agent.common.v1.SessionReceipt
-	8, // 8: twilight.agent.machine.v1.AgentMachineCommandService.SubmitCommand:output_type -> twilight.agent.common.v1.CommandReceipt
-	8, // 9: twilight.agent.machine.v1.AgentMachineCommandService.CancelTurn:output_type -> twilight.agent.common.v1.CommandReceipt
-	7, // 10: twilight.agent.machine.v1.AgentMachineCommandService.StopSession:output_type -> twilight.agent.common.v1.SessionReceipt
-	7, // 11: twilight.agent.machine.v1.AgentMachineCommandService.ResumeSession:output_type -> twilight.agent.common.v1.SessionReceipt
-	9, // 12: twilight.agent.machine.v1.AgentMachineCommandService.RespondApproval:output_type -> twilight.agent.common.v1.ApprovalReceipt
-	7, // [7:13] is the sub-list for method output_type
-	1, // [1:7] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	0,  // 0: twilight.agent.machine.v1.RespondApprovalRequest.decision:type_name -> twilight.agent.machine.v1.ApprovalDecision
+	1,  // 1: twilight.agent.machine.v1.AgentMachineCommandService.StartSession:input_type -> twilight.agent.machine.v1.StartSessionRequest
+	4,  // 2: twilight.agent.machine.v1.AgentMachineCommandService.SubmitCommand:input_type -> twilight.agent.machine.v1.SubmitCommandRequest
+	5,  // 3: twilight.agent.machine.v1.AgentMachineCommandService.CancelTurn:input_type -> twilight.agent.machine.v1.CancelTurnRequest
+	2,  // 4: twilight.agent.machine.v1.AgentMachineCommandService.StopSession:input_type -> twilight.agent.machine.v1.StopSessionRequest
+	3,  // 5: twilight.agent.machine.v1.AgentMachineCommandService.ResumeSession:input_type -> twilight.agent.machine.v1.ResumeSessionRequest
+	6,  // 6: twilight.agent.machine.v1.AgentMachineCommandService.RespondApproval:input_type -> twilight.agent.machine.v1.RespondApprovalRequest
+	7,  // 7: twilight.agent.machine.v1.AgentMachineCommandService.AskUser:input_type -> twilight.agent.machine.v1.AskUserRequest
+	8,  // 8: twilight.agent.machine.v1.AgentMachineCommandService.AnswerWait:input_type -> twilight.agent.machine.v1.AnswerWaitRequest
+	9,  // 9: twilight.agent.machine.v1.AgentMachineCommandService.RejectWait:input_type -> twilight.agent.machine.v1.RejectWaitRequest
+	10, // 10: twilight.agent.machine.v1.AgentMachineCommandService.StartSession:output_type -> twilight.agent.common.v1.SessionReceipt
+	11, // 11: twilight.agent.machine.v1.AgentMachineCommandService.SubmitCommand:output_type -> twilight.agent.common.v1.CommandReceipt
+	11, // 12: twilight.agent.machine.v1.AgentMachineCommandService.CancelTurn:output_type -> twilight.agent.common.v1.CommandReceipt
+	10, // 13: twilight.agent.machine.v1.AgentMachineCommandService.StopSession:output_type -> twilight.agent.common.v1.SessionReceipt
+	10, // 14: twilight.agent.machine.v1.AgentMachineCommandService.ResumeSession:output_type -> twilight.agent.common.v1.SessionReceipt
+	12, // 15: twilight.agent.machine.v1.AgentMachineCommandService.RespondApproval:output_type -> twilight.agent.common.v1.ApprovalReceipt
+	13, // 16: twilight.agent.machine.v1.AgentMachineCommandService.AskUser:output_type -> twilight.agent.common.v1.WaitReceipt
+	13, // 17: twilight.agent.machine.v1.AgentMachineCommandService.AnswerWait:output_type -> twilight.agent.common.v1.WaitReceipt
+	13, // 18: twilight.agent.machine.v1.AgentMachineCommandService.RejectWait:output_type -> twilight.agent.common.v1.WaitReceipt
+	10, // [10:19] is the sub-list for method output_type
+	1,  // [1:10] is the sub-list for method input_type
+	1,  // [1:1] is the sub-list for extension type_name
+	1,  // [1:1] is the sub-list for extension extendee
+	0,  // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_twilight_agent_machine_v1_command_proto_init() }
@@ -585,7 +905,7 @@ func file_twilight_agent_machine_v1_command_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_twilight_agent_machine_v1_command_proto_rawDesc), len(file_twilight_agent_machine_v1_command_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   6,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

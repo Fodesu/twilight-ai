@@ -139,6 +139,8 @@ const (
 	ApprovalStatus_APPROVAL_STATUS_APPROVED    ApprovalStatus = 2
 	ApprovalStatus_APPROVAL_STATUS_REJECTED    ApprovalStatus = 3
 	ApprovalStatus_APPROVAL_STATUS_WITHDRAWN   ApprovalStatus = 4
+	ApprovalStatus_APPROVAL_STATUS_ANSWERED    ApprovalStatus = 5
+	ApprovalStatus_APPROVAL_STATUS_EXPIRED     ApprovalStatus = 6
 )
 
 // Enum value maps for ApprovalStatus.
@@ -149,6 +151,8 @@ var (
 		2: "APPROVAL_STATUS_APPROVED",
 		3: "APPROVAL_STATUS_REJECTED",
 		4: "APPROVAL_STATUS_WITHDRAWN",
+		5: "APPROVAL_STATUS_ANSWERED",
+		6: "APPROVAL_STATUS_EXPIRED",
 	}
 	ApprovalStatus_value = map[string]int32{
 		"APPROVAL_STATUS_UNSPECIFIED": 0,
@@ -156,6 +160,8 @@ var (
 		"APPROVAL_STATUS_APPROVED":    2,
 		"APPROVAL_STATUS_REJECTED":    3,
 		"APPROVAL_STATUS_WITHDRAWN":   4,
+		"APPROVAL_STATUS_ANSWERED":    5,
+		"APPROVAL_STATUS_EXPIRED":     6,
 	}
 )
 
@@ -196,6 +202,7 @@ const (
 	EffectOutcome_EFFECT_OUTCOME_UNKNOWN     EffectOutcome = 4
 	EffectOutcome_EFFECT_OUTCOME_ABORTED     EffectOutcome = 5
 	EffectOutcome_EFFECT_OUTCOME_REJECTED    EffectOutcome = 6
+	EffectOutcome_EFFECT_OUTCOME_ANSWERED    EffectOutcome = 7
 )
 
 // Enum value maps for EffectOutcome.
@@ -208,6 +215,7 @@ var (
 		4: "EFFECT_OUTCOME_UNKNOWN",
 		5: "EFFECT_OUTCOME_ABORTED",
 		6: "EFFECT_OUTCOME_REJECTED",
+		7: "EFFECT_OUTCOME_ANSWERED",
 	}
 	EffectOutcome_value = map[string]int32{
 		"EFFECT_OUTCOME_UNSPECIFIED": 0,
@@ -217,6 +225,7 @@ var (
 		"EFFECT_OUTCOME_UNKNOWN":     4,
 		"EFFECT_OUTCOME_ABORTED":     5,
 		"EFFECT_OUTCOME_REJECTED":    6,
+		"EFFECT_OUTCOME_ANSWERED":    7,
 	}
 )
 
@@ -247,6 +256,229 @@ func (EffectOutcome) EnumDescriptor() ([]byte, []int) {
 	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{3}
 }
 
+type WaitKind int32
+
+const (
+	WaitKind_WAIT_KIND_UNSPECIFIED WaitKind = 0
+	WaitKind_WAIT_KIND_APPROVAL    WaitKind = 1
+	WaitKind_WAIT_KIND_QUESTION    WaitKind = 2
+)
+
+// Enum value maps for WaitKind.
+var (
+	WaitKind_name = map[int32]string{
+		0: "WAIT_KIND_UNSPECIFIED",
+		1: "WAIT_KIND_APPROVAL",
+		2: "WAIT_KIND_QUESTION",
+	}
+	WaitKind_value = map[string]int32{
+		"WAIT_KIND_UNSPECIFIED": 0,
+		"WAIT_KIND_APPROVAL":    1,
+		"WAIT_KIND_QUESTION":    2,
+	}
+)
+
+func (x WaitKind) Enum() *WaitKind {
+	p := new(WaitKind)
+	*p = x
+	return p
+}
+
+func (x WaitKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WaitKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_twilight_agent_common_v1_common_proto_enumTypes[4].Descriptor()
+}
+
+func (WaitKind) Type() protoreflect.EnumType {
+	return &file_twilight_agent_common_v1_common_proto_enumTypes[4]
+}
+
+func (x WaitKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WaitKind.Descriptor instead.
+func (WaitKind) EnumDescriptor() ([]byte, []int) {
+	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{4}
+}
+
+type WaitStatus int32
+
+const (
+	WaitStatus_WAIT_STATUS_UNSPECIFIED WaitStatus = 0
+	WaitStatus_WAIT_STATUS_PENDING     WaitStatus = 1
+	WaitStatus_WAIT_STATUS_ANSWERED    WaitStatus = 2
+	WaitStatus_WAIT_STATUS_REJECTED    WaitStatus = 3
+	WaitStatus_WAIT_STATUS_WITHDRAWN   WaitStatus = 4
+	WaitStatus_WAIT_STATUS_EXPIRED     WaitStatus = 5
+)
+
+// Enum value maps for WaitStatus.
+var (
+	WaitStatus_name = map[int32]string{
+		0: "WAIT_STATUS_UNSPECIFIED",
+		1: "WAIT_STATUS_PENDING",
+		2: "WAIT_STATUS_ANSWERED",
+		3: "WAIT_STATUS_REJECTED",
+		4: "WAIT_STATUS_WITHDRAWN",
+		5: "WAIT_STATUS_EXPIRED",
+	}
+	WaitStatus_value = map[string]int32{
+		"WAIT_STATUS_UNSPECIFIED": 0,
+		"WAIT_STATUS_PENDING":     1,
+		"WAIT_STATUS_ANSWERED":    2,
+		"WAIT_STATUS_REJECTED":    3,
+		"WAIT_STATUS_WITHDRAWN":   4,
+		"WAIT_STATUS_EXPIRED":     5,
+	}
+)
+
+func (x WaitStatus) Enum() *WaitStatus {
+	p := new(WaitStatus)
+	*p = x
+	return p
+}
+
+func (x WaitStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WaitStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_twilight_agent_common_v1_common_proto_enumTypes[5].Descriptor()
+}
+
+func (WaitStatus) Type() protoreflect.EnumType {
+	return &file_twilight_agent_common_v1_common_proto_enumTypes[5]
+}
+
+func (x WaitStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WaitStatus.Descriptor instead.
+func (WaitStatus) EnumDescriptor() ([]byte, []int) {
+	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{5}
+}
+
+type WaitReceipt struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	WaitId              string                 `protobuf:"bytes,1,opt,name=wait_id,json=waitId,proto3" json:"wait_id,omitempty"`
+	SessionId           string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	TurnId              string                 `protobuf:"bytes,3,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	Generation          uint64                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
+	Kind                WaitKind               `protobuf:"varint,5,opt,name=kind,proto3,enum=twilight.agent.common.v1.WaitKind" json:"kind,omitempty"`
+	Status              WaitStatus             `protobuf:"varint,6,opt,name=status,proto3,enum=twilight.agent.common.v1.WaitStatus" json:"status,omitempty"`
+	RequestPayload      []byte                 `protobuf:"bytes,7,opt,name=request_payload,json=requestPayload,proto3" json:"request_payload,omitempty"`
+	ResponsePayload     []byte                 `protobuf:"bytes,8,opt,name=response_payload,json=responsePayload,proto3" json:"response_payload,omitempty"`
+	ExpiresAtUnixMilli  int64                  `protobuf:"varint,9,opt,name=expires_at_unix_milli,json=expiresAtUnixMilli,proto3" json:"expires_at_unix_milli,omitempty"`
+	ResolvedAtUnixMilli int64                  `protobuf:"varint,10,opt,name=resolved_at_unix_milli,json=resolvedAtUnixMilli,proto3" json:"resolved_at_unix_milli,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *WaitReceipt) Reset() {
+	*x = WaitReceipt{}
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaitReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaitReceipt) ProtoMessage() {}
+
+func (x *WaitReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaitReceipt.ProtoReflect.Descriptor instead.
+func (*WaitReceipt) Descriptor() ([]byte, []int) {
+	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *WaitReceipt) GetWaitId() string {
+	if x != nil {
+		return x.WaitId
+	}
+	return ""
+}
+
+func (x *WaitReceipt) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *WaitReceipt) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
+}
+
+func (x *WaitReceipt) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *WaitReceipt) GetKind() WaitKind {
+	if x != nil {
+		return x.Kind
+	}
+	return WaitKind_WAIT_KIND_UNSPECIFIED
+}
+
+func (x *WaitReceipt) GetStatus() WaitStatus {
+	if x != nil {
+		return x.Status
+	}
+	return WaitStatus_WAIT_STATUS_UNSPECIFIED
+}
+
+func (x *WaitReceipt) GetRequestPayload() []byte {
+	if x != nil {
+		return x.RequestPayload
+	}
+	return nil
+}
+
+func (x *WaitReceipt) GetResponsePayload() []byte {
+	if x != nil {
+		return x.ResponsePayload
+	}
+	return nil
+}
+
+func (x *WaitReceipt) GetExpiresAtUnixMilli() int64 {
+	if x != nil {
+		return x.ExpiresAtUnixMilli
+	}
+	return 0
+}
+
+func (x *WaitReceipt) GetResolvedAtUnixMilli() int64 {
+	if x != nil {
+		return x.ResolvedAtUnixMilli
+	}
+	return 0
+}
+
 type CommandKey struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -259,7 +491,7 @@ type CommandKey struct {
 
 func (x *CommandKey) Reset() {
 	*x = CommandKey{}
-	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[0]
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -271,7 +503,7 @@ func (x *CommandKey) String() string {
 func (*CommandKey) ProtoMessage() {}
 
 func (x *CommandKey) ProtoReflect() protoreflect.Message {
-	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[0]
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -284,7 +516,7 @@ func (x *CommandKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandKey.ProtoReflect.Descriptor instead.
 func (*CommandKey) Descriptor() ([]byte, []int) {
-	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{0}
+	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *CommandKey) GetSessionId() string {
@@ -327,7 +559,7 @@ type EffectKey struct {
 
 func (x *EffectKey) Reset() {
 	*x = EffectKey{}
-	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[1]
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -339,7 +571,7 @@ func (x *EffectKey) String() string {
 func (*EffectKey) ProtoMessage() {}
 
 func (x *EffectKey) ProtoReflect() protoreflect.Message {
-	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[1]
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -352,7 +584,7 @@ func (x *EffectKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EffectKey.ProtoReflect.Descriptor instead.
 func (*EffectKey) Descriptor() ([]byte, []int) {
-	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{1}
+	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *EffectKey) GetSessionId() string {
@@ -395,7 +627,7 @@ type SessionReceipt struct {
 
 func (x *SessionReceipt) Reset() {
 	*x = SessionReceipt{}
-	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[2]
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -407,7 +639,7 @@ func (x *SessionReceipt) String() string {
 func (*SessionReceipt) ProtoMessage() {}
 
 func (x *SessionReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[2]
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -420,7 +652,7 @@ func (x *SessionReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionReceipt.ProtoReflect.Descriptor instead.
 func (*SessionReceipt) Descriptor() ([]byte, []int) {
-	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{2}
+	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SessionReceipt) GetRequestId() string {
@@ -462,7 +694,7 @@ type CommandReceipt struct {
 
 func (x *CommandReceipt) Reset() {
 	*x = CommandReceipt{}
-	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[3]
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -474,7 +706,7 @@ func (x *CommandReceipt) String() string {
 func (*CommandReceipt) ProtoMessage() {}
 
 func (x *CommandReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[3]
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -487,7 +719,7 @@ func (x *CommandReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandReceipt.ProtoReflect.Descriptor instead.
 func (*CommandReceipt) Descriptor() ([]byte, []int) {
-	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{3}
+	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *CommandReceipt) GetRequestId() string {
@@ -522,7 +754,7 @@ type ApprovalReceipt struct {
 
 func (x *ApprovalReceipt) Reset() {
 	*x = ApprovalReceipt{}
-	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[4]
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -534,7 +766,7 @@ func (x *ApprovalReceipt) String() string {
 func (*ApprovalReceipt) ProtoMessage() {}
 
 func (x *ApprovalReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[4]
+	mi := &file_twilight_agent_common_v1_common_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -547,7 +779,7 @@ func (x *ApprovalReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApprovalReceipt.ProtoReflect.Descriptor instead.
 func (*ApprovalReceipt) Descriptor() ([]byte, []int) {
-	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{4}
+	return file_twilight_agent_common_v1_common_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ApprovalReceipt) GetApprovalId() string {
@@ -575,7 +807,22 @@ var File_twilight_agent_common_v1_common_proto protoreflect.FileDescriptor
 
 const file_twilight_agent_common_v1_common_proto_rawDesc = "" +
 	"\n" +
-	"%twilight/agent/common/v1/common.proto\x12\x18twilight.agent.common.v1\"\x83\x01\n" +
+	"%twilight/agent/common/v1/common.proto\x12\x18twilight.agent.common.v1\"\xb0\x03\n" +
+	"\vWaitReceipt\x12\x17\n" +
+	"\await_id\x18\x01 \x01(\tR\x06waitId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x17\n" +
+	"\aturn_id\x18\x03 \x01(\tR\x06turnId\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x04 \x01(\x04R\n" +
+	"generation\x126\n" +
+	"\x04kind\x18\x05 \x01(\x0e2\".twilight.agent.common.v1.WaitKindR\x04kind\x12<\n" +
+	"\x06status\x18\x06 \x01(\x0e2$.twilight.agent.common.v1.WaitStatusR\x06status\x12'\n" +
+	"\x0frequest_payload\x18\a \x01(\fR\x0erequestPayload\x12)\n" +
+	"\x10response_payload\x18\b \x01(\fR\x0fresponsePayload\x121\n" +
+	"\x15expires_at_unix_milli\x18\t \x01(\x03R\x12expiresAtUnixMilli\x123\n" +
+	"\x16resolved_at_unix_milli\x18\n" +
+	" \x01(\x03R\x13resolvedAtUnixMilli\"\x83\x01\n" +
 	"\n" +
 	"CommandKey\x12\x1d\n" +
 	"\n" +
@@ -624,13 +871,15 @@ const file_twilight_agent_common_v1_common_proto_rawDesc = "" +
 	"\x19COMMAND_STATUS_CANCELLING\x10\x03\x12\x1c\n" +
 	"\x18COMMAND_STATUS_SUCCEEDED\x10\x04\x12\x19\n" +
 	"\x15COMMAND_STATUS_FAILED\x10\x05\x12\x1c\n" +
-	"\x18COMMAND_STATUS_CANCELLED\x10\x06*\xa9\x01\n" +
+	"\x18COMMAND_STATUS_CANCELLED\x10\x06*\xe4\x01\n" +
 	"\x0eApprovalStatus\x12\x1f\n" +
 	"\x1bAPPROVAL_STATUS_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17APPROVAL_STATUS_PENDING\x10\x01\x12\x1c\n" +
 	"\x18APPROVAL_STATUS_APPROVED\x10\x02\x12\x1c\n" +
 	"\x18APPROVAL_STATUS_REJECTED\x10\x03\x12\x1d\n" +
-	"\x19APPROVAL_STATUS_WITHDRAWN\x10\x04*\xdb\x01\n" +
+	"\x19APPROVAL_STATUS_WITHDRAWN\x10\x04\x12\x1c\n" +
+	"\x18APPROVAL_STATUS_ANSWERED\x10\x05\x12\x1b\n" +
+	"\x17APPROVAL_STATUS_EXPIRED\x10\x06*\xf8\x01\n" +
 	"\rEffectOutcome\x12\x1e\n" +
 	"\x1aEFFECT_OUTCOME_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18EFFECT_OUTCOME_SUCCEEDED\x10\x01\x12\x19\n" +
@@ -638,7 +887,20 @@ const file_twilight_agent_common_v1_common_proto_rawDesc = "" +
 	"\x18EFFECT_OUTCOME_CANCELLED\x10\x03\x12\x1a\n" +
 	"\x16EFFECT_OUTCOME_UNKNOWN\x10\x04\x12\x1a\n" +
 	"\x16EFFECT_OUTCOME_ABORTED\x10\x05\x12\x1b\n" +
-	"\x17EFFECT_OUTCOME_REJECTED\x10\x06BJZHgithub.com/felinics/twilight/agent/gen/twilight/agent/common/v1;commonv1b\x06proto3"
+	"\x17EFFECT_OUTCOME_REJECTED\x10\x06\x12\x1b\n" +
+	"\x17EFFECT_OUTCOME_ANSWERED\x10\a*U\n" +
+	"\bWaitKind\x12\x19\n" +
+	"\x15WAIT_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12WAIT_KIND_APPROVAL\x10\x01\x12\x16\n" +
+	"\x12WAIT_KIND_QUESTION\x10\x02*\xaa\x01\n" +
+	"\n" +
+	"WaitStatus\x12\x1b\n" +
+	"\x17WAIT_STATUS_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13WAIT_STATUS_PENDING\x10\x01\x12\x18\n" +
+	"\x14WAIT_STATUS_ANSWERED\x10\x02\x12\x18\n" +
+	"\x14WAIT_STATUS_REJECTED\x10\x03\x12\x19\n" +
+	"\x15WAIT_STATUS_WITHDRAWN\x10\x04\x12\x17\n" +
+	"\x13WAIT_STATUS_EXPIRED\x10\x05BJZHgithub.com/felinics/twilight/agent/gen/twilight/agent/common/v1;commonv1b\x06proto3"
 
 var (
 	file_twilight_agent_common_v1_common_proto_rawDescOnce sync.Once
@@ -652,30 +914,35 @@ func file_twilight_agent_common_v1_common_proto_rawDescGZIP() []byte {
 	return file_twilight_agent_common_v1_common_proto_rawDescData
 }
 
-var file_twilight_agent_common_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_twilight_agent_common_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_twilight_agent_common_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_twilight_agent_common_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_twilight_agent_common_v1_common_proto_goTypes = []any{
 	(SessionStatus)(0),      // 0: twilight.agent.common.v1.SessionStatus
 	(CommandStatus)(0),      // 1: twilight.agent.common.v1.CommandStatus
 	(ApprovalStatus)(0),     // 2: twilight.agent.common.v1.ApprovalStatus
 	(EffectOutcome)(0),      // 3: twilight.agent.common.v1.EffectOutcome
-	(*CommandKey)(nil),      // 4: twilight.agent.common.v1.CommandKey
-	(*EffectKey)(nil),       // 5: twilight.agent.common.v1.EffectKey
-	(*SessionReceipt)(nil),  // 6: twilight.agent.common.v1.SessionReceipt
-	(*CommandReceipt)(nil),  // 7: twilight.agent.common.v1.CommandReceipt
-	(*ApprovalReceipt)(nil), // 8: twilight.agent.common.v1.ApprovalReceipt
+	(WaitKind)(0),           // 4: twilight.agent.common.v1.WaitKind
+	(WaitStatus)(0),         // 5: twilight.agent.common.v1.WaitStatus
+	(*WaitReceipt)(nil),     // 6: twilight.agent.common.v1.WaitReceipt
+	(*CommandKey)(nil),      // 7: twilight.agent.common.v1.CommandKey
+	(*EffectKey)(nil),       // 8: twilight.agent.common.v1.EffectKey
+	(*SessionReceipt)(nil),  // 9: twilight.agent.common.v1.SessionReceipt
+	(*CommandReceipt)(nil),  // 10: twilight.agent.common.v1.CommandReceipt
+	(*ApprovalReceipt)(nil), // 11: twilight.agent.common.v1.ApprovalReceipt
 }
 var file_twilight_agent_common_v1_common_proto_depIdxs = []int32{
-	0, // 0: twilight.agent.common.v1.SessionReceipt.status:type_name -> twilight.agent.common.v1.SessionStatus
-	4, // 1: twilight.agent.common.v1.CommandReceipt.key:type_name -> twilight.agent.common.v1.CommandKey
-	1, // 2: twilight.agent.common.v1.CommandReceipt.status:type_name -> twilight.agent.common.v1.CommandStatus
-	4, // 3: twilight.agent.common.v1.ApprovalReceipt.key:type_name -> twilight.agent.common.v1.CommandKey
-	2, // 4: twilight.agent.common.v1.ApprovalReceipt.status:type_name -> twilight.agent.common.v1.ApprovalStatus
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	4, // 0: twilight.agent.common.v1.WaitReceipt.kind:type_name -> twilight.agent.common.v1.WaitKind
+	5, // 1: twilight.agent.common.v1.WaitReceipt.status:type_name -> twilight.agent.common.v1.WaitStatus
+	0, // 2: twilight.agent.common.v1.SessionReceipt.status:type_name -> twilight.agent.common.v1.SessionStatus
+	7, // 3: twilight.agent.common.v1.CommandReceipt.key:type_name -> twilight.agent.common.v1.CommandKey
+	1, // 4: twilight.agent.common.v1.CommandReceipt.status:type_name -> twilight.agent.common.v1.CommandStatus
+	7, // 5: twilight.agent.common.v1.ApprovalReceipt.key:type_name -> twilight.agent.common.v1.CommandKey
+	2, // 6: twilight.agent.common.v1.ApprovalReceipt.status:type_name -> twilight.agent.common.v1.ApprovalStatus
+	7, // [7:7] is the sub-list for method output_type
+	7, // [7:7] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_twilight_agent_common_v1_common_proto_init() }
@@ -688,8 +955,8 @@ func file_twilight_agent_common_v1_common_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_twilight_agent_common_v1_common_proto_rawDesc), len(file_twilight_agent_common_v1_common_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   5,
+			NumEnums:      6,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
