@@ -52,6 +52,43 @@ RETURNING approval_id,turn_id;
 INSERT INTO commands(session_id,command_id,turn_id,generation,status,body)
 VALUES ($1,$2,$3,$4,'accepted',$5) ON CONFLICT (session_id,command_id) DO NOTHING;
 
+-- name: ListUnfinishedCommands :many
+SELECT command_id,turn_id,generation,status FROM commands
+WHERE session_id=$1 AND status IN ('accepted','active','cancelling') ORDER BY created_at,command_id LIMIT $2;
+
+-- name: ListAllUnfinishedCommands :many
+SELECT session_id,command_id,turn_id,generation,status FROM commands
+WHERE status IN ('accepted','active','cancelling') ORDER BY created_at,session_id,command_id LIMIT $1;
+
+-- name: ListAdvanceableWaits :many
+SELECT w.session_id,w.wait_id,w.turn_id,w.generation,w.kind,w.status,w.request_payload,w.response_payload,w.expires_at,w.resolved_at
+FROM waits w JOIN commands c ON c.session_id=w.session_id AND c.turn_id=w.turn_id
+WHERE w.status IN ('answered','rejected','withdrawn','expired')
+  AND c.status IN ('accepted','active','cancelling')
+ORDER BY w.resolved_at,w.session_id,w.wait_id LIMIT $1;
+
+-- name: AcquireMachine :one
+INSERT INTO agent_machines(session_id,machine_id,generation,lease_token,lease_until)
+VALUES ($1,$2,$3,1,now()+make_interval(secs=>$4::int))
+ON CONFLICT (session_id) DO UPDATE SET
+  machine_id=$2,generation=$3,lease_token=agent_machines.lease_token+1,lease_until=now()+make_interval(secs=>$4::int)
+WHERE agent_machines.lease_until<now() OR agent_machines.machine_id=$2
+RETURNING machine_id,generation,lease_token,lease_until;
+
+-- name: RenewMachineLease :execrows
+UPDATE agent_machines SET lease_until=now()+make_interval(secs=>$4::int)
+WHERE session_id=$1 AND machine_id=$2 AND lease_token=$3 AND lease_until>now();
+
+-- name: ReleaseMachine :exec
+DELETE FROM agent_machines WHERE session_id=$1 AND machine_id=$2 AND lease_token=$3;
+
+-- name: GetMachineLease :one
+SELECT machine_id,generation,lease_token,lease_until FROM agent_machines WHERE session_id=$1;
+
+-- name: ListExpiredMachineLeases :many
+SELECT session_id,machine_id,generation,lease_token,lease_until FROM agent_machines
+WHERE lease_until<now() ORDER BY lease_until,session_id LIMIT $1;
+
 -- name: ListActiveTurnIDs :many
 SELECT turn_id FROM commands WHERE session_id=$1 AND status IN ('accepted','active','cancelling') ORDER BY created_at,turn_id;
 

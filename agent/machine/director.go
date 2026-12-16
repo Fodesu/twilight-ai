@@ -13,6 +13,8 @@ import (
 type WaitStore interface {
 	ListExpiredWaits(context.Context, int) ([]store.Wait, error)
 	ExpireWait(context.Context, string, string) (store.Wait, error)
+	ListAdvanceableWaits(context.Context, int) ([]store.Wait, error)
+	ListUnfinishedCommands(context.Context, string, int) ([]store.CommandKey, error)
 }
 
 // Waker requests session activation.
@@ -28,8 +30,55 @@ type Director struct {
 	Batch    int
 }
 
-// Run scans for expired waits until the context is cancelled.
+// ScanRecoverable wakes Sessions whose waits already have an outcome.
+func (d *Director) ScanRecoverable(ctx context.Context) error {
+	batch := d.Batch
+	if batch <= 0 {
+		batch = 100
+	}
+	waits, err := d.Store.ListAdvanceableWaits(ctx, batch)
+	if err != nil {
+		return err
+	}
+	sessions := make(map[string]struct{})
+	for _, wait := range waits {
+		sessions[wait.SessionID] = struct{}{}
+	}
+	for sessionID := range sessions {
+		if err := d.Waker.Wake(ctx, sessionID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ScanUnfinishedCommands restores activation after a lost wake or restart.
+func (d *Director) ScanUnfinishedCommands(ctx context.Context) error {
+	batch := d.Batch
+	if batch <= 0 {
+		batch = 100
+	}
+	commands, err := d.Store.ListUnfinishedCommands(ctx, "", batch)
+	if err != nil {
+		return err
+	}
+	sessions := make(map[string]struct{})
+	for _, command := range commands {
+		sessions[command.SessionID] = struct{}{}
+	}
+	for sessionID := range sessions {
+		if err := d.Waker.Wake(ctx, sessionID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Run restores activation and periodically expires waits.
 func (d *Director) Run(ctx context.Context) error {
+	if err := d.ScanUnfinishedCommands(ctx); err != nil {
+		return err
+	}
 	interval := d.Interval
 	if interval <= 0 {
 		interval = time.Second
@@ -42,6 +91,9 @@ func (d *Director) Run(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 			if err := d.ScanExpired(ctx); err != nil {
+				return err
+			}
+			if err := d.ScanRecoverable(ctx); err != nil {
 				return err
 			}
 		}

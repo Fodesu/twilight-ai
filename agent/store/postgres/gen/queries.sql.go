@@ -21,6 +21,46 @@ func (q *Queries) AbortUnstartedSessionEffects(ctx context.Context, sessionID st
 	return err
 }
 
+const acquireMachine = `-- name: AcquireMachine :one
+INSERT INTO agent_machines(session_id,machine_id,generation,lease_token,lease_until)
+VALUES ($1,$2,$3,1,now()+make_interval(secs=>$4::int))
+ON CONFLICT (session_id) DO UPDATE SET
+  machine_id=$2,generation=$3,lease_token=agent_machines.lease_token+1,lease_until=now()+make_interval(secs=>$4::int)
+WHERE agent_machines.lease_until<now() OR agent_machines.machine_id=$2
+RETURNING machine_id,generation,lease_token,lease_until
+`
+
+type AcquireMachineParams struct {
+	SessionID  string `json:"session_id"`
+	MachineID  string `json:"machine_id"`
+	Generation int64  `json:"generation"`
+	Column4    int32  `json:"column_4"`
+}
+
+type AcquireMachineRow struct {
+	MachineID  string             `json:"machine_id"`
+	Generation int64              `json:"generation"`
+	LeaseToken int64              `json:"lease_token"`
+	LeaseUntil pgtype.Timestamptz `json:"lease_until"`
+}
+
+func (q *Queries) AcquireMachine(ctx context.Context, arg AcquireMachineParams) (AcquireMachineRow, error) {
+	row := q.db.QueryRow(ctx, acquireMachine,
+		arg.SessionID,
+		arg.MachineID,
+		arg.Generation,
+		arg.Column4,
+	)
+	var i AcquireMachineRow
+	err := row.Scan(
+		&i.MachineID,
+		&i.Generation,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+	)
+	return i, err
+}
+
 const advanceProjectionCursor = `-- name: AdvanceProjectionCursor :exec
 UPDATE projection_cursors SET cursor=$2 WHERE session_id=$1
 `
@@ -592,6 +632,29 @@ func (q *Queries) GetEventsAfter(ctx context.Context, arg GetEventsAfterParams) 
 	return items, nil
 }
 
+const getMachineLease = `-- name: GetMachineLease :one
+SELECT machine_id,generation,lease_token,lease_until FROM agent_machines WHERE session_id=$1
+`
+
+type GetMachineLeaseRow struct {
+	MachineID  string             `json:"machine_id"`
+	Generation int64              `json:"generation"`
+	LeaseToken int64              `json:"lease_token"`
+	LeaseUntil pgtype.Timestamptz `json:"lease_until"`
+}
+
+func (q *Queries) GetMachineLease(ctx context.Context, sessionID string) (GetMachineLeaseRow, error) {
+	row := q.db.QueryRow(ctx, getMachineLease, sessionID)
+	var i GetMachineLeaseRow
+	err := row.Scan(
+		&i.MachineID,
+		&i.Generation,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+	)
+	return i, err
+}
+
 const getNextEventSequence = `-- name: GetNextEventSequence :one
 SELECT sequence FROM domain_events WHERE session_id=$1 AND sequence>$2 ORDER BY sequence LIMIT 1
 `
@@ -1145,6 +1208,178 @@ func (q *Queries) ListActiveTurnIDs(ctx context.Context, sessionID string) ([]st
 	return items, nil
 }
 
+const listAdvanceableWaits = `-- name: ListAdvanceableWaits :many
+SELECT w.session_id,w.wait_id,w.turn_id,w.generation,w.kind,w.status,w.request_payload,w.response_payload,w.expires_at,w.resolved_at
+FROM waits w JOIN commands c ON c.session_id=w.session_id AND c.turn_id=w.turn_id
+WHERE w.status IN ('answered','rejected','withdrawn','expired')
+  AND c.status IN ('accepted','active','cancelling')
+ORDER BY w.resolved_at,w.session_id,w.wait_id LIMIT $1
+`
+
+type ListAdvanceableWaitsRow struct {
+	SessionID       string             `json:"session_id"`
+	WaitID          string             `json:"wait_id"`
+	TurnID          string             `json:"turn_id"`
+	Generation      int64              `json:"generation"`
+	Kind            string             `json:"kind"`
+	Status          string             `json:"status"`
+	RequestPayload  []byte             `json:"request_payload"`
+	ResponsePayload []byte             `json:"response_payload"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	ResolvedAt      pgtype.Timestamptz `json:"resolved_at"`
+}
+
+func (q *Queries) ListAdvanceableWaits(ctx context.Context, limit int32) ([]ListAdvanceableWaitsRow, error) {
+	rows, err := q.db.Query(ctx, listAdvanceableWaits, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAdvanceableWaitsRow{}
+	for rows.Next() {
+		var i ListAdvanceableWaitsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.WaitID,
+			&i.TurnID,
+			&i.Generation,
+			&i.Kind,
+			&i.Status,
+			&i.RequestPayload,
+			&i.ResponsePayload,
+			&i.ExpiresAt,
+			&i.ResolvedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllUnfinishedCommands = `-- name: ListAllUnfinishedCommands :many
+SELECT session_id,command_id,turn_id,generation,status FROM commands
+WHERE status IN ('accepted','active','cancelling') ORDER BY created_at,session_id,command_id LIMIT $1
+`
+
+type ListAllUnfinishedCommandsRow struct {
+	SessionID  string `json:"session_id"`
+	CommandID  string `json:"command_id"`
+	TurnID     string `json:"turn_id"`
+	Generation int64  `json:"generation"`
+	Status     string `json:"status"`
+}
+
+func (q *Queries) ListAllUnfinishedCommands(ctx context.Context, limit int32) ([]ListAllUnfinishedCommandsRow, error) {
+	rows, err := q.db.Query(ctx, listAllUnfinishedCommands, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllUnfinishedCommandsRow{}
+	for rows.Next() {
+		var i ListAllUnfinishedCommandsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.CommandID,
+			&i.TurnID,
+			&i.Generation,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExpiredMachineLeases = `-- name: ListExpiredMachineLeases :many
+SELECT session_id,machine_id,generation,lease_token,lease_until FROM agent_machines
+WHERE lease_until<now() ORDER BY lease_until,session_id LIMIT $1
+`
+
+type ListExpiredMachineLeasesRow struct {
+	SessionID  string             `json:"session_id"`
+	MachineID  string             `json:"machine_id"`
+	Generation int64              `json:"generation"`
+	LeaseToken int64              `json:"lease_token"`
+	LeaseUntil pgtype.Timestamptz `json:"lease_until"`
+}
+
+func (q *Queries) ListExpiredMachineLeases(ctx context.Context, limit int32) ([]ListExpiredMachineLeasesRow, error) {
+	rows, err := q.db.Query(ctx, listExpiredMachineLeases, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListExpiredMachineLeasesRow{}
+	for rows.Next() {
+		var i ListExpiredMachineLeasesRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.MachineID,
+			&i.Generation,
+			&i.LeaseToken,
+			&i.LeaseUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnfinishedCommands = `-- name: ListUnfinishedCommands :many
+SELECT command_id,turn_id,generation,status FROM commands
+WHERE session_id=$1 AND status IN ('accepted','active','cancelling') ORDER BY created_at,command_id LIMIT $2
+`
+
+type ListUnfinishedCommandsParams struct {
+	SessionID string `json:"session_id"`
+	Limit     int32  `json:"limit"`
+}
+
+type ListUnfinishedCommandsRow struct {
+	CommandID  string `json:"command_id"`
+	TurnID     string `json:"turn_id"`
+	Generation int64  `json:"generation"`
+	Status     string `json:"status"`
+}
+
+func (q *Queries) ListUnfinishedCommands(ctx context.Context, arg ListUnfinishedCommandsParams) ([]ListUnfinishedCommandsRow, error) {
+	rows, err := q.db.Query(ctx, listUnfinishedCommands, arg.SessionID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnfinishedCommandsRow{}
+	for rows.Next() {
+		var i ListUnfinishedCommandsRow
+		if err := rows.Scan(
+			&i.CommandID,
+			&i.TurnID,
+			&i.Generation,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const loseBackend = `-- name: LoseBackend :exec
 UPDATE effects SET backend='missing',updated_at=now()
 WHERE session_id=$1 AND effect_id=$2 AND state='accepted' AND backend<>'missing'
@@ -1321,6 +1556,21 @@ func (q *Queries) ReleaseEffectOwner(ctx context.Context, arg ReleaseEffectOwner
 	return err
 }
 
+const releaseMachine = `-- name: ReleaseMachine :exec
+DELETE FROM agent_machines WHERE session_id=$1 AND machine_id=$2 AND lease_token=$3
+`
+
+type ReleaseMachineParams struct {
+	SessionID  string `json:"session_id"`
+	MachineID  string `json:"machine_id"`
+	LeaseToken int64  `json:"lease_token"`
+}
+
+func (q *Queries) ReleaseMachine(ctx context.Context, arg ReleaseMachineParams) error {
+	_, err := q.db.Exec(ctx, releaseMachine, arg.SessionID, arg.MachineID, arg.LeaseToken)
+	return err
+}
+
 const renewEffectLease = `-- name: RenewEffectLease :execrows
 UPDATE effects SET lease_until=now()+make_interval(secs=>$4::int),updated_at=now()
 WHERE session_id=$1 AND effect_id=$2 AND owner=$3 AND lease_token=$5 AND lease_until>now()
@@ -1341,6 +1591,31 @@ func (q *Queries) RenewEffectLease(ctx context.Context, arg RenewEffectLeasePara
 		arg.Owner,
 		arg.Column4,
 		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renewMachineLease = `-- name: RenewMachineLease :execrows
+UPDATE agent_machines SET lease_until=now()+make_interval(secs=>$4::int)
+WHERE session_id=$1 AND machine_id=$2 AND lease_token=$3 AND lease_until>now()
+`
+
+type RenewMachineLeaseParams struct {
+	SessionID  string `json:"session_id"`
+	MachineID  string `json:"machine_id"`
+	LeaseToken int64  `json:"lease_token"`
+	Column4    int32  `json:"column_4"`
+}
+
+func (q *Queries) RenewMachineLease(ctx context.Context, arg RenewMachineLeaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renewMachineLease,
+		arg.SessionID,
+		arg.MachineID,
+		arg.LeaseToken,
+		arg.Column4,
 	)
 	if err != nil {
 		return 0, err

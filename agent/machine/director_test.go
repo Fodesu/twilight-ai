@@ -9,7 +9,17 @@ import (
 )
 
 type expiredStore struct {
-	wait store.Wait
+	wait        store.Wait
+	advanceable []store.Wait
+	unfinished  []store.CommandKey
+}
+
+func (s *expiredStore) ListAdvanceableWaits(context.Context, int) ([]store.Wait, error) {
+	return s.advanceable, nil
+}
+
+func (s *expiredStore) ListUnfinishedCommands(context.Context, string, int) ([]store.CommandKey, error) {
+	return s.unfinished, nil
 }
 
 func (s *expiredStore) ListExpiredWaits(context.Context, int) ([]store.Wait, error) {
@@ -49,6 +59,38 @@ func TestDirectorExpiresWaitAndWakesMachine(t *testing.T) {
 	}
 	if waitStore.wait.Status != store.WaitExpired {
 		t.Fatalf("wait status = %q", waitStore.wait.Status)
+	}
+}
+
+func TestDirectorRecoversAnsweredWaitAndUnfinishedCommands(t *testing.T) {
+	advanced := make(chan string, 2)
+	worker := NewMachine(2, func(_ context.Context, sessionID string) error {
+		advanced <- sessionID
+		return nil
+	})
+	store := &expiredStore{
+		advanceable: []store.Wait{{ID: "w1", SessionID: "s1", TurnID: "t1", Status: store.WaitAnswered}},
+		unfinished:  []store.CommandKey{{SessionID: "s2", CommandID: "c2", TurnID: "t2", Generation: 1}},
+	}
+	director := &Director{Store: store, Waker: worker}
+	ctx, stopWorker := context.WithCancel(context.Background())
+	defer stopWorker()
+	go func() { _ = worker.Run(ctx) }()
+	if err := director.ScanRecoverable(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := director.ScanUnfinishedCommands(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"s1", "s2"} {
+		select {
+		case actual := <-advanced:
+			if actual != expected {
+				t.Fatalf("advanced session = %q, want %q", actual, expected)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("missing wake for %s", expected)
+		}
 	}
 }
 

@@ -118,6 +118,14 @@ type Session struct {
 	Status     SessionStatus
 }
 
+type MachineLease struct {
+	SessionID  string
+	MachineID  string
+	Generation uint64
+	LeaseToken uint64
+	LeaseUntil time.Time
+}
+
 type Command struct {
 	Key            CommandKey
 	Status         CommandStatus
